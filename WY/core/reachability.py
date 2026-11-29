@@ -1149,15 +1149,18 @@ def apply_e6_sort(df, *, score_col: str, tier_a_col: str, tier_b_col: str,
     return out.drop(columns="_e6_score").reset_index(drop=True)
 
 
-def exposure_compare(baseline, reach_result) -> "pd.DataFrame":
+def exposure_compare(baseline, reach_result, weights: dict | None = None) -> "pd.DataFrame":
     """"暴露约束前 vs 后"靶点优先级对比表(§3.2 招牌图数据侧):
     baseline = 一期排序(邻近度/RWR 产出的有序基因列表);加权口径 = 按 w(R)
     降序分桶,桶内保持一期相对次序(baseline_rank 升序),最终 tie-break
     基因名字典序(可复现红线)。分数版(网络分×w 重排)待集成层对齐邻近度
-    分数列后实现——当前只承诺秩口径,不臆造分数。delta>0 = 加权后前移。"""
+    分数列后实现——当前只承诺秩口径,不臆造分数。delta>0 = 加权后前移。
+    weights 显式传参供 1.7 标定网格扫描(如 w_unknown 五点 {0.3,0.4,0.5,
+    0.7,1.0})——默认 None 走 reach_weights() 定稿口径,网格点不改 config
+    (§5.2 标定纪律:网格点不落 config)。"""
     import pandas as pd
 
-    w = reach_weights()
+    w = weights if weights is not None else reach_weights()
     detail = (reach_result or {}).get("targets")
     tmap = {r["gene"]: (r["tier"], r["r_value"])
             for r in (detail.to_dict("records") if detail is not None else [])}

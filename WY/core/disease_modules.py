@@ -112,8 +112,11 @@ def diamond_expand(ctx, seeds, n=None, step_progress=None) -> dict:
         best_key, best_v = None, None
         for v in candidates:
             k_out = len(adjacency[v] & mod_set)
-            key = (_diamond_pvalue(k_out, n_mod, int(degree_map[v]), M),
-                   -k_out, v)
+            # k_out=0 → sf(-1,…)≡1.0 恒成立(数学恒等,非近似)——免 scipy 调用;
+            # 真实 LCC(1.5 万节点)实跑的主成本项,早期步骤绝大多数候选免算
+            p = (1.0 if k_out == 0
+                 else _diamond_pvalue(k_out, n_mod, int(degree_map[v]), M))
+            key = (p, -k_out, v)
             if best_key is None or key < best_key:
                 best_key, best_v = key, v
         module.append(best_v)
