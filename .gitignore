@@ -34,4 +34,5 @@ coverage.xml
 /.zcode/
 /WY/resources/
 /output/
+/WY/benchmark/experiments.log
 /_video.7z

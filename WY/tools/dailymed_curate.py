@@ -12,8 +12,12 @@ WY**——内部使用与对外分享是同一份代码。缓存/限速自带，
 
 数据来源与许可：
   - Open Targets Platform GraphQL（CC BY 4.0，无需 key）：药物 MOA 及靶点基因符号；
-  - openFDA drug/ndc（公开域，无需 key，限速 240 次/分、1000 次/天）：
-    FDA SPL 派生的药理类别（EPC / MoA / CS 三类原文）；
+  - openFDA drug/label（公开域，无需 key，限速 240 次/分、1000 次/天）：
+    FDA SPL 派生的药理类别（EPC / MoA / CS 三类原文）。2026-11-29 端点勘误：
+    EPC/MoA/CS 在 label.json 的 openfda 段——原 ndc.json 端点无该字段
+    （实测键集合仅 manufacturer/rxcui/spl_set_id/unii/upc 等），且部分药
+    （如 aliskiren）的 label 全部无 pharm_class——查询带 _exists_ 过滤后
+    仍空即为真实答案，类别列如实留空；
   - DailyMed SPL（公有领域）：说明书 XML 的 12.1 Mechanism of Action
     （LOINC 43679-0）原文。
   ATC 已按 2026-11-18 定案砍掉：openFDA 与 SPL XML 均无该字段，WHO 亦不开放
@@ -47,7 +51,7 @@ import requests
 # 常量
 # ---------------------------------------------------------------------------
 OT_GRAPHQL = "https://api.platform.opentargets.org/api/v4/graphql"
-OPENFDA_NDC = "https://api.fda.gov/drug/ndc.json"
+OPENFDA_LABEL = "https://api.fda.gov/drug/label.json"
 DAILYMED_SPLS = "https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json"
 DAILYMED_SPL = "https://dailymed.nlm.nih.gov/dailymed/services/v2/spls/{setid}.xml"
 
@@ -233,7 +237,7 @@ def ot_drug_moa(drug: str, *, cache_dir: str, offline: bool = False) -> dict:
 
 
 def openfda_class(drug: str, *, cache_dir: str, offline: bool = False) -> list[str]:
-    """openFDA NDC 的 FDA SPL 药理类别（EPC/MoA/CS 原文），按去重顺序返回。"""
+    """openFDA label 的 FDA SPL 药理类别（EPC/MoA/CS 原文），按去重顺序返回。"""
     key = "OPENFDA:" + drug.lower()
     path = _cache_file(cache_dir, "openfda", key, "json")
     cached = _read_cache(path)
@@ -242,8 +246,10 @@ def openfda_class(drug: str, *, cache_dir: str, offline: bool = False) -> list[s
     if offline:
         _warn("离线且无缓存，跳过 openFDA")
         return []
-    params = {"search": f'openfda.generic_name:"{drug}"', "limit": 5}
-    resp = _request("GET", OPENFDA_NDC, params=params)
+    # _exists_ 过滤:避开无 pharm_class 字段的记录(整查询会 404 NOT_FOUND)
+    params = {"search": f'openfda.generic_name:"{drug}" AND '
+                      f'_exists_:openfda.pharm_class_epc', "limit": 5}
+    resp = _request("GET", OPENFDA_LABEL, params=params)
     if resp is None or resp.status_code != 200:
         return []
     try:
