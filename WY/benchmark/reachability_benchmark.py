@@ -62,8 +62,14 @@ def parse_targets_cell(cell) -> list[str]:
 
 def load_curated_csv(path: str) -> dict:
     """1.10 精选 CSV → {drug: 定点基因集合}。仅 decision ∈ _DECISION_PASS 的
-    行计入真值(待定/否决宁缺毋滥,§1.10-2);# 注释头按一期约定跳过。"""
-    df = pd.read_csv(path, encoding="utf-8-sig", comment="#")
+    行计入真值(待定/否决宁缺毋滥,§1.10-2);# 注释头按一期约定跳过。
+    读取必须用工具侧 read_rows(行级跳 #)——禁用 pandas comment="#"：label_section
+    的值本身含 "#<setid>#43679-0"，字符级截断会把 decision 之后的列全吞掉
+    （bug 台账 A11 同款坑，2026-11-30 标定首跑即被真值闸拦截而暴露）。"""
+    from WY.tools.dailymed_curate import read_rows
+
+    rows = read_rows(path)
+    df = pd.DataFrame(rows)
     need = {"drug", "label_mechanism_targets", "decision"}
     missing = need - set(df.columns)
     if missing:
@@ -191,8 +197,13 @@ def drug_case(ctx, drug: str, curated: set, *,
 
 
 def _recall_from_compare(comp: dict, curated: set, k: int,
-                         col: str) -> float:
+                         col: str) -> float | None:
+    """排序全域与真值无交集 → None（该药本轮不可判卷,调用方跳过并立账,
+    不炸整批——真值对而预测数据缺（如 glimepiride 的 ABCC8/KCNJ11 不在
+    ChEMBL 缓存）是数据现实,不是异常;有交集照常 Recall@K。"""
     ranked = list(comp["rows"].sort_values(col)["gene"])
+    if not (curated & set(ranked)):
+        return None
     return recall_at_k(ranked, curated, k)
 
 
@@ -218,6 +229,7 @@ def grid_scan(cases: list[dict], curated_map: dict, *, k: int = 100,
                               ("low", lambda c: c["coverage"] < thr),
                               ("overall", lambda c: True)):
             deltas, before, after = [], [], []
+            skipped = []
             for c in cases:
                 if not pick(c):
                     continue
@@ -228,9 +240,17 @@ def grid_scan(cases: list[dict], curated_map: dict, *, k: int = 100,
                                            weights=weights)
                 rb_rank = _recall_from_compare(comp, curated, k, "rank_before")
                 ra_rank = _recall_from_compare(comp, curated, k, "rank_after")
+                if rb_rank is None or ra_rank is None:
+                    # 真值基因不在排序全域(预测数据缺该靶点记录)——个案跳过立账,
+                    # 不炸整批(数据现实非异常;清单进 summary 供负责人复核)
+                    skipped.append(c["drug"])
+                    continue
                 before.append(rb_rank)
                 after.append(ra_rank)
                 deltas.append(ra_rank - rb_rank)
+            if skipped:
+                logger.info("网格 w_unknown=%s 分层 %s: 跳过不可判卷药 %s",
+                            w_unk, stratum, skipped)
             if deltas:
                 rows.append({"w_unknown": float(w_unk), "stratum": stratum,
                              "n_drugs": len(deltas),
@@ -244,10 +264,13 @@ def grid_scan(cases: list[dict], curated_map: dict, *, k: int = 100,
 def metformin_case(cases: list[dict], curated_map: dict, *,
                    k: int = 3,
                    grid=tuple(W_UNKNOWN_GRID),
-                   mechanisms=("OCT1", "SLC22A1")) -> dict:
+                   mechanisms=("SLC22A1",)) -> dict:
     """metformin 低覆盖失真工况(硬性项#3,验收必测):逐网格点检查机制靶点
     是否回到 Top-K;无任何网格点收敛 → 加权排序降级 demote-only 建议
-    (w_unknown=1.0),交负责人签字(§1.7 硬性项#3)。"""
+    (w_unknown=1.0),交负责人签字(§1.7 硬性项#3)。
+    mechanisms 默认=基因符号口径 SLC22A1（清单 §1.7 写的 OCT1 是同一基因的
+    蛋白名——2026-11-29 实跑确认 RWR 全域只含基因符号,双写会假阴性永不收敛;
+    机制子集可传参扩展）。"""
     from WY.core.reach_compare import build_reach_compare  # 复用纪律:产品同款加权
 
     case = next((c for c in cases if c["drug"].lower() == "metformin"), None)
