@@ -135,10 +135,12 @@ _DRUG_MERGE = dict(
     score_a=("score_pchembl", "pchembl_value"),
     score_b=("score_dgidb", "interaction_score"),
     sources_desc=("ChEMBL", "DGIdb"),
-    # 明细放行(2026-11-23,TARGET_FILTER_VERSION 5→6):逐条带出过滤后 ChEMBL
-    # 记录的 (assay_type, pchembl_value),供可达性 B1 聚合(同基因多 assay
-    # 细胞优先中位数)消费;疾病侧不携带,输出列与既往一致
-    carry_a=("assay_type", "pchembl_value"),
+    # 明细放行(2026-11-23,TARGET_FILTER_VERSION 5→6;7(2026-12-07)扩五列):
+    # 逐条带出过滤后 ChEMBL 记录的活性明细,供可达性 B1 聚合消费——7 增
+    # standard 三列(Ki/Kd 优先与浓度单位过滤靠它们,开口1 落地);疾病侧
+    # 不携带,输出列与既往一致
+    carry_a=("assay_type", "pchembl_value",
+             "standard_type", "standard_value", "standard_units"),
 )
 _DISEASE_MERGE = dict(
     kind="disease", src_a="source_ot", src_b="source_disgenet",
@@ -197,11 +199,25 @@ def _merge_source_pair(
             if "pchembl_value" in carry_a:
                 sub["pchembl_value"] = pd.to_numeric(
                     sub["pchembl_value"], errors="coerce")
-            sub = sub.dropna(subset=list(carry_a))
+            if "standard_value" in carry_a:
+                sub["standard_value"] = pd.to_numeric(
+                    sub["standard_value"], errors="coerce")
+            # v7 收录条件:pchembl 与 standard_value 至少一个非空——此前只收
+            # pchembl 非空记录,把 OCT1 类只有 IC50 无 pchembl 的机制数据挡在
+            # merged 外(开口1 的 merged 侧修复);缺值字段以空串占位保持
+            # 位置对齐(_expand_merged_activity 侧还原为 None)
+            has_pot = pd.Series(False, index=sub.index)
+            if "pchembl_value" in carry_a:
+                has_pot = has_pot | sub["pchembl_value"].notna()
+            if "standard_value" in carry_a:
+                has_pot = has_pot | sub["standard_value"].notna()
+            sub = sub[has_pot]
             for g, gg in sub.groupby("approvedSymbol", sort=True):
+                # 全字符串化后排序:混有占位空串时数值/字符串逐位比较会 TypeError,
+                # 字典序同为确定性排序(序列化确定性是本排序的唯一目的)
                 pairs = sorted(
-                    tuple(x)
-                    for x in gg[list(carry_a)].itertuples(index=False, name=None)
+                    tuple("" if pd.isna(x) else str(x) for x in row)
+                    for row in gg[list(carry_a)].itertuples(index=False, name=None)
                 )
                 carry_records[g] = pairs
 
@@ -219,8 +235,12 @@ def _merge_source_pair(
         }
         for i, c in enumerate(carry_a or ()):
             pairs = carry_records.get(g, [])
-            # 位置对齐:第 i 个明细列取每条记录的第 i 个值,分号串联
-            rec[f"chmbl_{c}s"] = ";".join(str(p[i]) for p in pairs)
+            # 位置对齐:第 i 个明细列取每条记录的第 i 个值,分号串联;
+            # 列名特例:standard_units 按机械规则会撞出 chmbl_standard_unitss
+            # (units 自带 s),特判为 chmbl_standard_units(展开侧两种拼写都收)
+            out_col = "chmbl_standard_units" if c == "standard_units" \
+                else f"chmbl_{c}s"
+            rec[out_col] = ";".join(str(p[i]) for p in pairs)
         records.append(rec)
 
     merged = pd.DataFrame(records)

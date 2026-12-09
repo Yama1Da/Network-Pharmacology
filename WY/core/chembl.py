@@ -4,7 +4,7 @@ import logging
 
 import pandas as pd
 
-from .caching import open_named_csv_cache, save_csv_cache
+from .caching import open_named_csv_cache, read_cache_key, save_csv_cache
 from .http_client import request_with_retry
 from .text_utils import remember_name_mapping
 
@@ -12,6 +12,14 @@ from .text_utils import remember_name_mapping
 # 用统一的 request_with_retry 直连,不再依赖 chembl_webresource_client
 # (该客户端每页固定 20 条、逐靶点单查,慢药物要发数百个请求)。
 CHEMBL_API_URL = "https://www.ebi.ac.uk/chembl/api/data"
+
+# 缓存 schema 版本键(header_lines 首行,read_cache_key 校验):schema 变更必
+# 递增,读缓存时键不匹配(含 v1 无键行的旧文件)→ 视为未命中 → 重拉覆盖。
+# 作废旧缓存禁止改文件名(caching.py 明令),此头部键是唯一合规机制。
+# v2(2026-12-07,开口1 落地):新增 standard_type/standard_value/standard_units
+# 三列 + 去重键随之扩展——v1 缓存里这三列从未存在过(一期 schema 只为靶点排序
+# 设计),不迁移,命中校验失败自然重拉。
+_CACHE_SCHEMA_KEY = "chembl-drug-targets-v2"
 
 # 单页记录数:activity 记录小,官方上限 1000/页;target 记录带组件与同义词,体积大,25/批
 # (批次越大单次响应越慢,ChEMBL 服务端慢时容易读超时,实测 25/批更稳)
@@ -149,7 +157,11 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
         remember=remember_name_mapping,  # 记录安全文件名→原始名,供管理页还原
     )
     if cached is not None:
-        return _sort_drug_df_by_pchembl(cached), csv_path
+        # schema 版本校验:旧 schema(v1 无标准值三列)的缓存视为未命中,重拉覆盖
+        if read_cache_key(csv_path) == _CACHE_SCHEMA_KEY:
+            return _sort_drug_df_by_pchembl(cached), csv_path
+        logging.info("ChEMBL cache schema mismatch for '%s' (expect %s), refetching",
+                     drug_name, _CACHE_SCHEMA_KEY)
 
     try:
         chembl_id = _find_chembl_id(drug_name)
@@ -159,9 +171,8 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
             logging.warning("No ChEMBL molecule found for '%s'", drug_name)
             return pd.DataFrame(), csv_path
 
-        # 第二步：取该药物在人类中的全部活性记录（不按 pChEMBL 过滤，靶点更全）。
-        # 如需只保留有 pChEMBL 定量值的高置信度靶点，可在参数中
-        # 加回 pchembl_value__isnull=False。
+        # 第二步：取该药物在人类中的全部活性记录（不按 pChEMBL 过滤，靶点更全；
+        # 效价筛选属下游 B1 聚合职责,取数层保持全量）。
         acts = _fetch_all_activities(chembl_id)
         if acts is None:
             return _abort_fetch()  # 拉取失败即停止，且不保存缓存
@@ -198,8 +209,16 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
                 continue
             assay_type = act.get("assay_type", "") or ""
             pchembl_value = act.get("pchembl_value")
+            # 标准值三列(v2 schema,开口1):端点逐条返回,一期 schema 未曾收录
+            # (git 全史无 standard_type);效价聚合的 Ki/Kd 优先与浓度单位过滤
+            # 全靠它们(pchembl 只是它的派生子集,metformin–OCT1 实测 pchembl 0 条
+            # 而 IC50 2 条)。
+            standard_type = act.get("standard_type") or ""
+            standard_value = act.get("standard_value")
+            standard_units = act.get("standard_units") or ""
 
-            key = (gene_name, assay_type, pchembl_value)
+            key = (gene_name, assay_type, pchembl_value,
+                   standard_type, standard_value, standard_units)
             if key in seen:
                 continue
             seen.add(key)
@@ -211,14 +230,19 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
                 "organism": organism,
                 "assay_type": assay_type,
                 "pchembl_value": pchembl_value,
+                "standard_type": standard_type,
+                "standard_value": standard_value,
+                "standard_units": standard_units,
             })
 
         df = pd.DataFrame(rows).reset_index(drop=True)
         # 不设数量上限，按 pChEMBL 活性值降序排列（无值的排最后）
         df = _sort_drug_df_by_pchembl(df)
 
-        # 保存到本地缓存（空结果也落盘，避免反复查询同一查不到的药物）
-        save_csv_cache(df, csv_path, skip_empty=False)
+        # 保存到本地缓存（空结果也落盘，避免反复查询同一查不到的药物）;
+        # 首行写 schema 版本键,供下次命中时校验(见 _CACHE_SCHEMA_KEY)
+        save_csv_cache(df, csv_path, skip_empty=False,
+                       header_lines=[_CACHE_SCHEMA_KEY])
 
         return df, csv_path
 

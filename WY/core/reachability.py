@@ -793,9 +793,20 @@ def build_normalized_cache(force: bool = False, progress=None,
 # B1 活性类别映射(§12.2-B1 定稿"细胞实验优先"的落地):ChEMBL assay_type
 # F(functional)→细胞、B(binding)→生化 为代理映射——开口3 待生物侧确认
 # (§5.5-5 TODO,不静默断言);A(ADME)/T(毒性)/P(理化)/U(未分类)非靶点
-# 活性,不进主 R 值。Ki/Kd 优先于 IC50/EC50(§12.2-B1)当前无法实现:
-# ChEMBL 缓存无 standard_type 字段(开口1,已报负责人二选一)
+# 活性,不进主 R 值。
 _ACTIVITY_CLASS = {"F": "cell", "B": "biochemical"}
+
+# Ki/Kd 优先档(§12.2-B1 定稿"Ki/Kd 优先于 IC50/EC50",v3 落地 2026-12-07,
+# 开口1 关闭):同基因取最高非空档,低档记录不进中位数也不进对照列;
+# 档外 standard_type(含空)的记录按最低档对待——pchembl 本就是浓度型
+# standard 值的派生(-log10 M),只是类型字段缺失。
+_POTENCY_TYPE_TIERS = (("KI", "KD"), ("IC50", "EC50"), ("POTENCY", "AC50"))
+
+# 浓度单位 → 摩尔因子(standard_units 小写匹配);非浓度记录(%,摄取量
+# pmol/mg 等)由此天然出局——护栏:效价只吃浓度单位(OCT1 实测
+# Inhibition 19.6% / Drug uptake 5.4 pmol/mg 均非效价,台账 A6 教训延伸)。
+_CONC_UNIT_FACTOR = {"pm": 1e-12, "nm": 1e-9, "um": 1e-6, "µm": 1e-6,
+                     "mm": 1e-3, "m": 1.0}
 
 
 def r_value(cmax_total_M, fub, activity_M) -> float | None:
@@ -826,41 +837,72 @@ def _tier(r: float, *, reachable_min=None, partial_min=None) -> str:
 
 def _expand_merged_activity(merged) -> "pd.DataFrame":
     """merged 缓存格式 → B1 记录长表(TARGET_FILTER_VERSION ≥ 6 起药物 merged
-    带 chmbl_assay_types/chmbl_pchembl_values 明细列,分号串联、位置对齐)。
-    两列长度不一致属缓存损坏——报错拒绝,不静默截断;原始格式(直接含
+    带 chmbl_assay_types/chmbl_pchembl_values 明细列,分号串联、位置对齐;
+    ≥ 7 增 chmbl_standard_types/standard_values/standard_units 三列,缺值以
+    空串占位——开口1 落地,B1 的 Ki/Kd 优先与浓度单位过滤靠它们)。
+    明细列长度不一致属缓存损坏——报错拒绝,不静默截断;原始格式(直接含
     pchembl_value 列)不经此函数,行为不变。"""
     import pandas as pd
 
+    out_cols = ["approvedSymbol", "assay_type", "pchembl_value",
+                "standard_type", "standard_value", "standard_units"]
+    # units 列两种拼写都收:打包器机械规则 f"chmbl_{列名}s" 曾撞出
+    # chmbl_standard_unitss(units 自带 s,targets 已特判为单 s 干净名,
+    # 老缓存若存在双 s 拼写仍可读)
+    extra_cols = [c for c in ("chmbl_standard_types", "chmbl_standard_values",
+                              "chmbl_standard_unitss", "chmbl_standard_units")
+                  if c in merged.columns]
+    if "chmbl_standard_unitss" in extra_cols and "chmbl_standard_units" in extra_cols:
+        extra_cols.remove("chmbl_standard_unitss")  # 同列双拼写并存时取干净名
     rows = []
     for rec in merged.to_dict("records"):
         t_raw, v_raw = rec.get("chmbl_assay_types"), rec.get("chmbl_pchembl_values")
         if pd.isna(t_raw) or pd.isna(v_raw):
             continue  # 无 ChEMBL 定量明细的基因(纯 DGIdb 佐证等)→ 无活性
-        types = [s.strip() for s in str(t_raw).split(";")]
-        vals = [s.strip() for s in str(v_raw).split(";")]
-        if len(types) != len(vals):
+        groups = [[s.strip() for s in str(t_raw).split(";")],
+                  [s.strip() for s in str(v_raw).split(";")]]
+        for c in extra_cols:
+            raw = rec.get(c)
+            groups.append([] if pd.isna(raw)
+                          else [s.strip() for s in str(raw).split(";")])
+        lens = [len(g) for g in groups]
+        if len(set(lens)) != 1:
             raise RuntimeError(
                 f"merged 缓存活性明细列错位({rec.get('approvedSymbol')}: "
-                f"{len(types)} 型 / {len(vals)} 值)——缓存损坏,请按现行 "
-                f"TARGET_FILTER_VERSION 重建 merged 缓存")
-        for t, v in zip(types, vals):
+                f"{lens})——缓存损坏,请按现行 TARGET_FILTER_VERSION 重建 merged 缓存")
+        std_types = groups[2] if len(groups) > 2 else [""] * len(groups[0])
+        std_values = groups[3] if len(groups) > 3 else [""] * len(groups[0])
+        std_units = groups[4] if len(groups) > 4 else [""] * len(groups[0])
+        for i, (t, v) in enumerate(zip(groups[0], groups[1])):
             rows.append({"approvedSymbol": rec.get("approvedSymbol"),
-                         "assay_type": t, "pchembl_value": v})
+                         "assay_type": t, "pchembl_value": v,
+                         "standard_type": std_types[i] or None,
+                         "standard_value": std_values[i] or None,
+                         "standard_units": std_units[i] or None})
     if not rows:
-        return pd.DataFrame(columns=["approvedSymbol", "assay_type", "pchembl_value"])
+        return pd.DataFrame(columns=out_cols)
     out = pd.DataFrame(rows)
     out["pchembl_value"] = pd.to_numeric(out["pchembl_value"], errors="coerce")
     return out
 
 
 def _b1_activity(targets) -> "pd.DataFrame":
-    """B1 活性聚合(§12.2-B1 定稿):同基因多 assay——细胞(F)优先取中位数,
-    无细胞值才回退生化(B)并打回退标记;另一类中位数保留为敏感性对照列。
-    活性(摩尔) = 10 ** (-pChEMBL)(§3.2;方向写反则 R 全体倒置且不报错,
-    清单 §1.2-2,靠 §5.6 手算对照兜住)。Ki/Kd 优先规则暂缺(开口1)。
+    """B1 活性聚合(§12.2-B1 定稿,v3 口径,开口1 已落地):
+    ① 逐记录效价:pchembl 优先(10^-p);缺失时用 standard_value × 浓度单位
+      因子(nM/µM/mM/pM/M);两者皆缺或单位非浓度(%、摄取量等)→ 该记录
+      不产效价。方向写反则 R 全体倒置且不报错,清单 §1.2-2,§5.6 手算对照兜住;
+    ② 类型优先档:Ki/Kd > IC50/EC50 > Potency/AC50——同基因取最高非空档,
+      低档记录不进中位数也不进对照列;档外 standard_type(含空)按最低档
+      (pchembl 本就是浓度型 standard 值的派生);
+    ③ 同档内多 assay——细胞(F)优先取中位数,无细胞值才回退生化(B)并打
+      回退标记(assay-class 回退,非数据质量指控);另一类中位数保留为敏感性
+      对照列。中位数取在 log 空间再换算摩尔(A6:摩尔线性中位数会落成"没有
+      任何一条记录的值")。
     纯函数,不读盘不联网;gene 列取一期缓存列名 approvedSymbol。
     输入双格式(2026-11-23):原始 ChEMBL 记录表,或 TARGET_FILTER_VERSION≥6
     的 merged 缓存(明细列经 _expand_merged_activity 展开后再聚合)。"""
+    import math
+
     import pandas as pd
 
     cols = ["gene", "activity_M", "activity_class", "n_assays",
@@ -876,6 +918,25 @@ def _b1_activity(targets) -> "pd.DataFrame":
             return pd.DataFrame(columns=cols)
     df = targets.copy()
     df["_p"] = pd.to_numeric(df["pchembl_value"], errors="coerce")
+    if "standard_value" in df.columns:
+        # pchembl 缺口由 standard_value×浓度单位兜底(OCT1 类:pchembl 0 条
+        # 而 IC50 2 条——开口1 的核心修复);% /摄取量等非浓度单位因子表
+        # 查不到 → 效价 NaN,天然出局
+        sv = pd.to_numeric(df["standard_value"], errors="coerce")
+        units = df.get("standard_units")
+        factor = (units.astype("string").str.strip().str.lower()
+                  .map(_CONC_UNIT_FACTOR)) if units is not None else None
+        sv_m = sv * factor if factor is not None else pd.Series(float("nan"), index=df.index)
+        pos = sv_m.where(sv_m > 0)
+        df["_p"] = df["_p"].fillna(-pos.map(math.log10))
+    lowest = len(_POTENCY_TYPE_TIERS) - 1
+    if "standard_type" in df.columns:
+        st = df["standard_type"].astype("string").str.strip().str.upper()
+        tier_of = {t: i for i, tier in enumerate(_POTENCY_TYPE_TIERS)
+                   for t in tier}
+        df["_tier"] = st.map(tier_of).fillna(lowest)
+    else:
+        df["_tier"] = lowest
     at = df["assay_type"] if "assay_type" in df.columns else ""
     df["_cls"] = (at.map(_ACTIVITY_CLASS) if hasattr(at, "map") else None)
     df = df[df["_p"].notna() & df["_cls"].notna() & df["approvedSymbol"].notna()]
@@ -883,8 +944,10 @@ def _b1_activity(targets) -> "pd.DataFrame":
         return pd.DataFrame(columns=cols)
     rows = []
     for gene, g in df.groupby("approvedSymbol"):
-        cell_p = g.loc[g["_cls"] == "cell", "_p"]
-        bio_p = g.loc[g["_cls"] == "biochemical", "_p"]
+        top = g["_tier"].min()
+        gt = g[g["_tier"] == top]
+        cell_p = gt.loc[gt["_cls"] == "cell", "_p"]
+        bio_p = gt.loc[gt["_cls"] == "biochemical", "_p"]
         # 中位数取在 pChEMBL(log 空间)再换算摩尔——记录的原生尺度,效价聚合
         # 标准做法;若取在摩尔线性值,偶数条记录的中位数会落成"没有任何一条
         # 记录的值"(如 [1e-6,1e-7] → 5.5e-7)。此口径为静默风险点,负责人
@@ -893,7 +956,7 @@ def _b1_activity(targets) -> "pd.DataFrame":
             main, cls, fb, n = (10.0 ** -float(cell_p.median()), "cell",
                                 False, int(len(cell_p)))
             alt = 10.0 ** -float(bio_p.median()) if len(bio_p) else None
-        else:  # 细胞值缺失才回退生化(回退留标记列,§1.2-3)
+        else:  # 细胞值缺失才回退生化(assay-class 回退留标记列,§1.2-3)
             main, cls, fb, n = (10.0 ** -float(bio_p.median()), "biochemical",
                                 True, int(len(bio_p)))
             alt = None

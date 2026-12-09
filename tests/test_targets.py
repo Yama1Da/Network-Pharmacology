@@ -118,8 +118,10 @@ def test_prepare_disease_sources_truncates(monkeypatch):
 def test_merge_source_pair_union_and_flags(tmp_path):
     """按基因取并集:标记来源、source_count、各源分数最大值;缓存落盘。"""
     a = pd.DataFrame([
-        {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": 7.0},
-        {"approvedSymbol": "EGFR", "assay_type": "F", "pchembl_value": 5.0},
+        {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": 7.0,
+         "standard_type": None, "standard_value": None, "standard_units": None},
+        {"approvedSymbol": "EGFR", "assay_type": "F", "pchembl_value": 5.0,
+         "standard_type": None, "standard_value": None, "standard_units": None},
     ])
     b = pd.DataFrame([{"approvedSymbol": "TP53", "interaction_score": 0.9},
                       {"approvedSymbol": "KRAS", "interaction_score": 0.4}])
@@ -140,15 +142,21 @@ def test_merge_source_pair_union_and_flags(tmp_path):
                                  **tg._DRUG_MERGE).empty
 
 
-def test_drug_merge_v6_activity_details_roundtrip(tmp_path):
-    """v6 药物 merged 保留逐条 ChEMBL 明细:位置对齐、确定性排序、CSV 往返后
-    仍与原始记录等价,供可达性 B1 直接消费。"""
+def test_drug_merge_v7_activity_details_roundtrip(tmp_path):
+    """v7 药物 merged 保留逐条 ChEMBL 明细(五列):位置对齐、确定性排序
+    (全字符串化,v7 起混有占位空串)、CSV 往返后仍与原始记录等价,
+    供可达性 B1 直接消费。"""
     a = pd.DataFrame([
-        {"approvedSymbol": "tp53", "assay_type": "F", "pchembl_value": 7.0},
-        {"approvedSymbol": "TP53", "assay_type": "B", "pchembl_value": 5.0},
-        {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": "6.0"},
-        {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": None},
-        {"approvedSymbol": "EGFR", "assay_type": None, "pchembl_value": 9.0},
+        {"approvedSymbol": "tp53", "assay_type": "F", "pchembl_value": 7.0,
+         "standard_type": None, "standard_value": None, "standard_units": None},
+        {"approvedSymbol": "TP53", "assay_type": "B", "pchembl_value": 5.0,
+         "standard_type": None, "standard_value": None, "standard_units": None},
+        {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": "6.0",
+         "standard_type": None, "standard_value": None, "standard_units": None},
+        {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": None,
+         "standard_type": None, "standard_value": None, "standard_units": None},
+        {"approvedSymbol": "EGFR", "assay_type": None, "pchembl_value": 9.0,
+         "standard_type": None, "standard_value": None, "standard_units": None},
     ])
     b = pd.DataFrame([{"approvedSymbol": "TP53", "interaction_score": 0.9}])
     cache = str(tmp_path / "merged_drug_v6_probe.csv")
@@ -174,15 +182,45 @@ def test_drug_merge_v6_activity_details_roundtrip(tmp_path):
     assert b1.loc["TP53", "activity_alt_M"] == pytest.approx(10 ** -5.0)
 
 
-def test_drug_merge_v6_rejects_missing_activity_columns(tmp_path):
-    """v6 不兼容旧格式:A 源非空但缺 assay_type/pchembl_value 时拒绝写缓存。"""
-    a = pd.DataFrame([{"approvedSymbol": "TP53", "pchembl_value": 7.0}])
+def test_drug_merge_v7_rejects_missing_activity_columns(tmp_path):
+    """v7 不兼容旧格式:A 源非空但缺任一明细列(含 standard 三列)时拒绝写缓存。"""
+    a = pd.DataFrame([{"approvedSymbol": "TP53", "pchembl_value": 7.0,
+                       "assay_type": "F"}])
     b = pd.DataFrame()
-    with pytest.raises(RuntimeError, match="assay_type"):
+    with pytest.raises(RuntimeError, match="standard_type"):
         tg._merge_source_pair(
             "probe", a, b, cache_path=str(tmp_path / "bad.csv"),
             **tg._DRUG_MERGE)
     assert not (tmp_path / "bad.csv").exists()
+
+
+def test_drug_merge_v7_carries_standard_only_records(tmp_path):
+    """v7 收录条件放宽:pchembl 缺失但 standard_value 非空的记录也被携带
+    (metformin–OCT1 形态——pchembl 0 条而 IC50 2 条,开口1 的 merged 侧修复);
+    缺值位置以空串占位保持五列对齐;携出的明细能被 B1 直接消费。"""
+    a = pd.DataFrame([
+        {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": 7.0,
+         "standard_type": None, "standard_value": None, "standard_units": None},
+        {"approvedSymbol": "SLC22A1", "assay_type": "F", "pchembl_value": None,
+         "standard_type": "IC50", "standard_value": 2010000.0, "standard_units": "nM"},
+        {"approvedSymbol": "SLC22A1", "assay_type": "A", "pchembl_value": None,
+         "standard_type": "Drug uptake", "standard_value": 5.4, "standard_units": "pmol/mg"},
+    ])
+    b = pd.DataFrame()
+    merged = tg._merge_source_pair(
+        "probe", a, b, cache_path=str(tmp_path / "v7.csv"), **tg._DRUG_MERGE)
+    tp = merged.set_index("approvedSymbol").loc["TP53"]
+    assert tp["chmbl_assay_types"] == "F"
+    assert tp["chmbl_standard_values"] == ""          # 无标准值 → 整列占位空串
+    s = merged.set_index("approvedSymbol").loc["SLC22A1"]
+    assert s["chmbl_assay_types"] == "A;F"            # 全字符串化字典序
+    assert s["chmbl_pchembl_values"] == ";"           # 两记录 pchembl 皆缺 → 占位
+    assert s["chmbl_standard_values"] == "5.4;2010000.0"
+
+    from WY.core import reachability as rch
+    b1 = rch._b1_activity(merged).set_index("gene")
+    assert b1.loc["SLC22A1", "activity_M"] == pytest.approx(2.01e-3)  # F 记录 IC50 兜底
+    assert b1.loc["TP53", "activity_M"] == pytest.approx(1e-7)        # pchembl 路径照旧
 
 
 def test_disease_merge_does_not_carry_drug_activity_columns(tmp_path):
@@ -198,8 +236,8 @@ def test_disease_merge_does_not_carry_drug_activity_columns(tmp_path):
     assert not any(c.startswith("chmbl_") for c in merged.columns)
 
 
-def test_get_drug_targets_merged_writes_current_v6_and_hits_cache(monkeypatch):
-    """完整入口:命中当前版本文件名、写出明细列;第二次调用只读 v6 缓存。"""
+def test_get_drug_targets_merged_writes_current_v7_and_hits_cache(monkeypatch):
+    """完整入口:命中当前版本文件名、写出五列明细;第二次调用只读当前缓存。"""
     monkeypatch.setattr(config, "CHEMBL_PCHEMBL_THRESHOLD", 6.0)
     monkeypatch.setattr(config, "CHEMBL_TARGET_BLACKLIST", ())
     monkeypatch.setattr(config, "CHEMBL_CORROBORATION_REQUIRED", True)
@@ -209,9 +247,12 @@ def test_get_drug_targets_merged_writes_current_v6_and_hits_cache(monkeypatch):
     def fake_chembl(name):
         calls["chembl"] += 1
         return pd.DataFrame([
-            {"approvedSymbol": "TP53", "assay_type": "B", "pchembl_value": 5.0},
-            {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": 6.0},
-            {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": 7.0},
+            {"approvedSymbol": "TP53", "assay_type": "B", "pchembl_value": 5.0,
+             "standard_type": None, "standard_value": None, "standard_units": None},
+            {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": 6.0,
+             "standard_type": None, "standard_value": None, "standard_units": None},
+            {"approvedSymbol": "TP53", "assay_type": "F", "pchembl_value": 7.0,
+             "standard_type": None, "standard_value": None, "standard_units": None},
         ]), "stub"
 
     def fake_dgidb(name):
@@ -236,9 +277,9 @@ def test_get_drug_targets_merged_writes_current_v6_and_hits_cache(monkeypatch):
     assert calls == {"chembl": 1, "dgidb": 1}
 
     monkeypatch.setattr(tg, "fetch_drug_targets_chembl", lambda name: (
-        (_ for _ in ()).throw(AssertionError("v6 cache miss"))))
+        (_ for _ in ()).throw(AssertionError("cache miss"))))
     monkeypatch.setattr(tg, "fetch_drug_targets_dgidb", lambda name: (
-        (_ for _ in ()).throw(AssertionError("v6 cache miss"))))
+        (_ for _ in ()).throw(AssertionError("cache miss"))))
     second = tg.get_drug_targets_merged("v6-probe")
     assert list(second.columns) == list(first.columns)
     assert second.iloc[0]["chmbl_pchembl_values"] == "5.0;6.0;7.0"

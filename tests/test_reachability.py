@@ -256,6 +256,84 @@ class TestB1AndR:
         assert b1.loc["GENE_MIX", "activity_M"] == pytest.approx(1e-6)   # 细胞优先
         assert "GENE_N" not in b1.index                                  # 无值缺席
 
+    def test_b1_kikd_priority_over_ic50(self):
+        """② 类型优先档(v3,开口1 落地):Ki 档存在时 IC50 档整档退出——
+        不进中位数也不进对照列;档内仍按 细胞→生化 优先。"""
+        df = pd.DataFrame({
+            "approvedSymbol": ["G"] * 3,
+            "assay_type": ["F", "B", "F"],
+            "pchembl_value": [8.0, 5.5, 6.0],
+            "standard_type": ["Ki", "Ki", "IC50"],
+        })
+        b1 = rch._b1_activity(df).set_index("gene")
+        assert b1.loc["G", "activity_M"] == pytest.approx(1e-8)        # Ki 档细胞唯一记录
+        assert b1.loc["G", "activity_alt_M"] == pytest.approx(10 ** -5.5)  # Ki 档生化对照
+        assert b1.loc["G", "n_assays"] == 1
+        assert not bool(b1.loc["G", "fallback_flag"])
+
+    def test_b1_standard_value_rescues_missing_pchembl(self):
+        """① standard_value 兜底 pchembl 缺口(metformin–OCT1 实况:
+        2 条 IC50,pchembl 0 条);% 单位记录不产效价。"""
+        df = pd.DataFrame({
+            "approvedSymbol": ["SLC22A1"] * 3,
+            "assay_type": ["F", "B", "F"],
+            "pchembl_value": [None, None, None],
+            "standard_type": ["IC50", "IC50", "Inhibition"],
+            "standard_value": [2010000.0, 1230000.0, 19.6],
+            "standard_units": ["nM", "nM", "%"],
+        })
+        b1 = rch._b1_activity(df).set_index("gene")
+        assert b1.loc["SLC22A1", "activity_M"] == pytest.approx(2.01e-3)   # 细胞 IC50 2.01 µM×1000
+        assert b1.loc["SLC22A1", "activity_alt_M"] == pytest.approx(1.23e-3)  # 生化对照列
+        assert b1.loc["SLC22A1", "n_assays"] == 1  # 细胞 1 条进主值,% 记录出局
+        assert not bool(b1.loc["SLC22A1", "fallback_flag"])
+
+    def test_b1_non_concentration_units_excluded(self):
+        """护栏:效价只吃浓度单位——% /摄取量记录单位因子查不到,整记录出局。"""
+        df = pd.DataFrame({
+            "approvedSymbol": ["G", "G"],
+            "assay_type": ["B", "F"],
+            "pchembl_value": [None, None],
+            "standard_type": ["Inhibition", "Activity"],
+            "standard_value": [19.6, 5.4],
+            "standard_units": ["%", "pmol/mg"],
+        })
+        assert rch._b1_activity(df).empty
+
+    def test_merged_v7_five_columns_roundtrip(self):
+        """merged 五列明细(v7)→ 展开 → B1:空串占位还原为 None;
+        pchembl 缺口由 standard 值补(OCT1 形态);Ki 档内生化回退照旧。"""
+        merged = pd.DataFrame([
+            {"approvedSymbol": "TP53",
+             "chmbl_assay_types": "B;F;F",
+             "chmbl_pchembl_values": "7.0;6.0;8.0",
+             "chmbl_standard_types": "Ki;;IC50",
+             "chmbl_standard_values": "100;;10",
+             "chmbl_standard_units": "nM;;nM"},
+            {"approvedSymbol": "SLC22A1",
+             "chmbl_assay_types": "F",
+             "chmbl_pchembl_values": "",          # 该记录无 pchembl(v7 打包占位)
+             "chmbl_standard_types": "IC50",
+             "chmbl_standard_values": "2010000",
+             "chmbl_standard_units": "nM"},
+        ])
+        b1 = rch._b1_activity(merged).set_index("gene")
+        assert b1.loc["TP53", "activity_M"] == pytest.approx(1e-7)   # Ki 档(100nM)
+        assert bool(b1.loc["TP53", "fallback_flag"]) is True         # 档内仅生化
+        assert b1.loc["SLC22A1", "activity_M"] == pytest.approx(2.01e-3)  # 2010000 nM
+        assert bool(b1.loc["SLC22A1", "fallback_flag"]) is False
+
+    def test_merged_v7_misaligned_rejected(self):
+        """五列对齐校验:任一明细列长度不齐即拒绝(不静默截断)。"""
+        bad = pd.DataFrame([{"approvedSymbol": "G",
+                             "chmbl_assay_types": "F;B",
+                             "chmbl_pchembl_values": "7.0;6.0",
+                             "chmbl_standard_types": "Ki",
+                             "chmbl_standard_values": "100;200",
+                             "chmbl_standard_units": "nM;nM"}])
+        with pytest.raises(RuntimeError, match="错位"):
+            rch._b1_activity(bad)
+
     def test_r_value_and_guards(self):
         assert rch.r_value(7.64e-6, 1.0, 1e-3) == pytest.approx(7.64e-3)
         assert rch.r_value(1.25e-7, 1.0, 5e-9) == pytest.approx(25.0)

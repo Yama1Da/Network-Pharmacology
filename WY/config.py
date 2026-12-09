@@ -77,11 +77,16 @@ RCSB_SEARCH_CACHE_TTL_HOURS = 96
 # 药物/疾病靶点在整合(merge)时做降噪过滤,阈值集中在此配置,过滤逻辑在 core/targets.py。
 # 过滤规则或阈值变更后需把 TARGET_FILTER_VERSION 加 1:merged 整合缓存的文件名
 # 带该版本号,加 1 后旧缓存自动失效,下次分析按新阈值重建(原始缓存不受影响)。
-TARGET_FILTER_VERSION = 6
+TARGET_FILTER_VERSION = 7
 # 6(2026-11-23,破坏性变更 5→6,不迁移老缓存):药物 merged 放行活性明细列
 # chmbl_assay_types/chmbl_pchembl_values(逐条 ChEMBL 记录,分号串联、位置对齐),
 # 供可达性 B1 聚合消费——此前 merged 只留 score_pchembl 最大值,pchembl_value/
 # assay_type 原始列在合并时丢失,B1 断粮致可达性恒 unknown(2026-11-23 核验抓到)。
+# 7(2026-12-07,破坏性变更 6→7,不迁移老缓存;开口1 落地):明细列扩至五列,
+# 增 chmbl_standard_types/chmbl_standard_values/chmbl_standard_units(与既有两列
+# 位置对齐,缺值以空串占位)——供 B1 Ki/Kd>IC50>EC50 优先与浓度单位过滤消费;
+# 打包收录条件同步放宽为"pchembl 与 standard_value 至少一个非空"(此前只收
+# pchembl 非空记录,把 OCT1 类只有 IC50 无 pchembl 的机制数据挡在 merged 外)。
 # ChEMBL 黑名单:非特异性结合/药物代谢蛋白,不计入药物靶点
 # (白蛋白 ALB 与主要药物代谢 CYP 酶;CYP46A1 是脑特异胆固醇酶、可能是药效靶点,不列入)
 CHEMBL_TARGET_BLACKLIST = (
@@ -178,7 +183,10 @@ PKDB_DOWNLOAD_WORKERS = 4        # 镜像并发 worker 数(2026-11-17 定稿):�
 # 他物质同义词声明;实测 12/770 行经争议名解析,repaglinide 2 行误挂
 # 5-meo-dalt)+ 冲突台账落 _conflict_ledger.json + 查询侧同义兄弟兜底
 # (契约 reachability.v1.1,纪要见清单 §1.2)。
-PK_NORM_VERSION = 2
+# v2→v3(2026-12-07):B1 活性源升级(开口1 落地)——Ki/Kd>IC50/EC50>Potency
+# 优先档、效价只吃浓度单位(剔除 %/摄取量记录)、standard_value 兜底 pchembl
+# 缺口;R 语义自此版起基于新活性口径,新旧存档经 pk_norm_version 可区分。
+PK_NORM_VERSION = 3
 
 # R 三档分箱阈值(§12.2-B2 定稿:主定义不加安全系数 k——fub 与细胞优先活性
 # 已内含主要校正,叠 k 属两个假设相乘、答辩难自证)。占据理论语义:R=1 ⇔ 50%
