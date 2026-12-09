@@ -47,11 +47,7 @@ This project incorporates the following third-party open-source components.
 - **Usage**: Invoked as a separate executable via `subprocess`; not bundled with this project.
 - **License Text**: https://www.apache.org/licenses/LICENSE-2.0
 
-## External Data Sources (Phase 2)
-
-Second-phase modules consume the following external datasets. None of them is
-bundled or redistributed with this repository; data is fetched at runtime (or
-referenced as a versioned local snapshot) and provenance fields are preserved.
+## External Data Sources
 
 ### CCLE (Cancer Cell Line Encyclopedia, via DepMap Portal)
 - **License**: CC BY 4.0
@@ -79,8 +75,13 @@ referenced as a versioned local snapshot) and provenance fields are preserved.
   `WY/resources/cancermine_cancer_genes.csv` for traceability.
 - **Source**: Zenodo concept DOI 10.5281/zenodo.1156241
 
-> Note: NCG (Network of Cancer Genes), originally planned for the pan-cancer
-> gene set, was NOT adopted — its site has been unavailable since 2026-11-18
-> (latest release NCGHD 7.0, 2022). CancerMine (CC0) is used instead. Cellosaurus
-> is likewise NOT used anywhere in this project (CC BY-NC is incompatible with
-> the Apache-2.0 distribution stance); cell-line metadata relies on CCLE only.
+## Methodology References (Not Incorporated)
+
+### TCMDATA (YuLab-SMU)
+- **License**: no open-source license file in the upstream repository as of
+  2026-12-09; the upstream README describes the project as open source.
+- **Usage**: workflow-design reference only, for the GEO retrieval and ML
+  consensus screening module (six-algorithm consensus), re-implemented natively
+  in Python with scikit-learn. No TCMDATA code or data is used, bundled, or
+  redistributed with this project.
+- **Source**: https://github.com/YuLab-SMU/TCMDATA
