@@ -78,3 +78,26 @@ def test_merged_prefixes_are_versioned():
     assert config.MERGED_DRUG_PREFIX.endswith("_") and "drug" in config.MERGED_DRUG_PREFIX
     assert config.MERGED_DISEASE_PREFIX.endswith("_") and "disease" in config.MERGED_DISEASE_PREFIX
     assert config.MERGED_DRUG_PREFIX != config.MERGED_DISEASE_PREFIX
+
+
+def test_default_blacklist_pins_artifact_targets():
+    """B3 治理(2026-12-12):LMNA/GMNN 为数据集级伪影靶点(CHEMBL1293235/1293278,
+    对亲水药报出纳摩尔级"Potency"——lisinopril–LMNA 1.0nM 等),出厂默认黑名单
+    必须含两者(设置面板可运行时移除,出厂默认不可缺)。
+    断言对象是 config 源码里的出厂默认字面量(ast 读取),不是运行时生效值:
+    生效值在 import 时已被本机 ui_settings.json 整体覆盖(config 模块末尾
+    apply_ui_settings_overrides),随开发机保存过的面板状态而变——断言生效值
+    会让存过旧名单的机器无端变红(2026-12-12 首跑即在本机踩中)。"""
+    import ast
+
+    default = None
+    with open(config.__file__, encoding="utf-8") as f:
+        for node in ast.parse(f.read()).body:
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "CHEMBL_TARGET_BLACKLIST"
+                    for t in node.targets):
+                default = ast.literal_eval(node.value)
+    assert default is not None, "config 源码中未找到 CHEMBL_TARGET_BLACKLIST 默认字面量"
+    assert {"LMNA", "GMNN"} <= set(default)
+    assert {"LMNA", "GMNN"} <= set(config.CHEMBL_BLACKLIST_OPTIONS)
+    assert config.TARGET_FILTER_VERSION >= 8

@@ -77,7 +77,7 @@ RCSB_SEARCH_CACHE_TTL_HOURS = 96
 # 药物/疾病靶点在整合(merge)时做降噪过滤,阈值集中在此配置,过滤逻辑在 core/targets.py。
 # 过滤规则或阈值变更后需把 TARGET_FILTER_VERSION 加 1:merged 整合缓存的文件名
 # 带该版本号,加 1 后旧缓存自动失效,下次分析按新阈值重建(原始缓存不受影响)。
-TARGET_FILTER_VERSION = 7
+TARGET_FILTER_VERSION = 8
 # 6(2026-11-23,破坏性变更 5→6,不迁移老缓存):药物 merged 放行活性明细列
 # chmbl_assay_types/chmbl_pchembl_values(逐条 ChEMBL 记录,分号串联、位置对齐),
 # 供可达性 B1 聚合消费——此前 merged 只留 score_pchembl 最大值,pchembl_value/
@@ -87,15 +87,23 @@ TARGET_FILTER_VERSION = 7
 # 位置对齐,缺值以空串占位)——供 B1 Ki/Kd>IC50>EC50 优先与浓度单位过滤消费;
 # 打包收录条件同步放宽为"pchembl 与 standard_value 至少一个非空"(此前只收
 # pchembl 非空记录,把 OCT1 类只有 IC50 无 pchembl 的机制数据挡在 merged 外)。
+# 8(2026-12-12,破坏性变更 7→8,不迁移老缓存;B3 治理):黑名单新增 LMNA/GMNN
+# (见黑名单注释;merged 重建后两伪影靶点不再进入药物靶点与可达性授予)。
 # ChEMBL 黑名单:非特异性结合/药物代谢蛋白,不计入药物靶点
 # (白蛋白 ALB 与主要药物代谢 CYP 酶;CYP46A1 是脑特异胆固醇酶、可能是药效靶点,不列入)
+# 2026-12-12 增 LMNA/GMNN(B3 探查实证):同族靶点 CHEMBL1293235/1293278,同一批
+# "Potency"数据集对药理无关的亲水药报出纳摩尔级结合——lisinopril–LMNA 1.0nM、
+# HCTZ–LMNA 0.8nM、metformin–LMNA 3.5nM(核纤层蛋白/细胞周期蛋白被口服药纳摩尔
+# 结合属数据集级伪影);v3 探查中两靶点在 3~4 个药上充当 top confer、直接抬档。
 CHEMBL_TARGET_BLACKLIST = (
     "ALB", "CYP1A1", "CYP1A2", "CYP2A6", "CYP2C9", "CYP2C19", "CYP2D6", "CYP2E1", "CYP3A4",
+    "LMNA", "GMNN",
 )
 # 设置面板里黑名单的常用候选(白蛋白、主要代谢 CYP、常见结合蛋白);面板也支持手输任意基因符号
 CHEMBL_BLACKLIST_OPTIONS = (
     "ALB", "CYP1A1", "CYP1A2", "CYP1B1", "CYP2A6", "CYP2B6", "CYP2C8", "CYP2C9",
     "CYP2C19", "CYP2D6", "CYP2E1", "CYP3A4", "CYP3A5", "CES1", "GSTP1", "F2", "UGT1A1",
+    "LMNA", "GMNN",
 )
 # ChEMBL pChEMBL 活性下限:基因的最大 pChEMBL 达到该值才保留;
 # 仅有弱定量活性(0 < pChEMBL < 阈值)的基因剔除。
