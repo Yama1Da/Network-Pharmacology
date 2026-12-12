@@ -7,8 +7,10 @@
   一律打桩(打在任务函数实际解析的命名空间:api 模块命名空间或 core 源模块);
 - 安全红线单列:路径穿越(../)与越权名必须在 400/404 被堵住。
 
-不触碰真实落盘:conftest 沙箱接管全部缓存/下载/日志目录。唯一例外是
-save_api_env 会写 <repo>/WY/API.env(config.BASE_DIR 不在沙箱清单),该端点测试打桩替身。
+不触碰真实落盘:conftest 沙箱接管全部缓存/下载/日志目录。会写盘的唯一例外是
+save_api_env 会写 <repo>/WY/API.env(config.BASE_DIR 不在沙箱清单),该端点测试打桩替身;
+另有一条只读例外:test_interactome_status_payload 带 real_interactome 标记,设
+NPAP_TEST_REAL_INTERACTOME=1 时豁免沙箱读真实互作组元数据(状态端点不写盘)。
 """
 import os
 import time
@@ -174,9 +176,11 @@ def test_sources_job_status_replay_window(client, monkeypatch):
     assert client.get("/api/sources/drug/job").json() == {"running": False}
 
 
+@pytest.mark.real_interactome
 def test_interactome_status_payload(client):
     """状态端点按真实状态返回对应形态:默认沙箱必为未构建;设
-    NPAP_TEST_REAL_INTERACTOME=1 且本机已构建时为已构建形态(字段齐全)。"""
+    NPAP_TEST_REAL_INTERACTOME=1 且本机已构建时为已构建形态(字段齐全)。
+    豁免沙箱须同时带本标记(双条件缺一不可);状态端点只读元数据,不落盘。"""
     body = client.get("/api/interactome").json()
     if not body["built"]:
         assert body["version"] == config.STRING_VERSION

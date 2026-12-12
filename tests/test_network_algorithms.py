@@ -275,7 +275,7 @@ def test_prox_real_and_cached():
     构建互作组时才真正运行。豁免沙箱后会把 selfcheck_prox 前缀的缓存
     文件写进真实邻近度缓存目录(下次运行前自清理)。"""
     if not itx.is_built("Human"):
-        pytest.skip("Human 背景互作组未构建")
+        pytest.skip("Human 背景互作组不可用(默认沙箱屏蔽;需 NPAP_TEST_REAL_INTERACTOME=1 且本机已构建)")
     drug = ["TP53", "EGFR", "AKT1", "MYC", "STAT3"]
     disease = ["BRCA1", "PTEN", "KRAS", "PIK3CA", "ERBB2"]
     res1 = run_proximity_cached(drug, disease, label="selfcheck_prox")
@@ -381,7 +381,7 @@ def test_rwr_real_and_cached():
     构建互作组时才真正运行。豁免沙箱后会把 selfcheck_rwr 前缀的缓存
     文件写进真实 RWR 缓存目录(运行开头自清理)。"""
     if not itx.is_built("Human"):
-        pytest.skip("Human 背景互作组未构建")
+        pytest.skip("Human 背景互作组不可用(默认沙箱屏蔽;需 NPAP_TEST_REAL_INTERACTOME=1 且本机已构建)")
     # 先删除旧测试缓存,保证第一次是全新计算
     _purge(os.path.join(config.RWR_CACHE_DIR, "rwr_selfcheck_rwr_*.json"))
 

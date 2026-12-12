@@ -51,7 +51,8 @@ _SANDBOX_ATTRS = (
 # 缓存治理类测试(test_interactome_cache.py)默认假设自己在空沙箱里演练,
 # 让它们见到真实目录会覆盖/删除真文件(2026-10 曾因此毁掉真实 v12.0 三件套,
 # 靠 tools/build_interactome.py 重建才恢复)。
-# 标记的 4 条集成测试在无数据的机器上 is_built() 为假 → 自动跳过,开关无副作用。
+# 标记的 5 条测试在无数据的机器上开关无副作用:4 条集成测试 is_built() 为假 →
+# 自动跳过;test_api 的状态端点冒烟不跳过,落到未构建形态照常通过。
 # 豁免期间 *_real_and_cached 会把 selfcheck_* 前缀的缓存文件写进真实缓存
 # 目录(带前缀自清理,与自检脚本时代同款)。
 _REAL_INTERACTOME_ATTRS = (
