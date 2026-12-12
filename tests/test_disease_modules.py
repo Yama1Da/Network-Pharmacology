@@ -168,3 +168,68 @@ class TestProgressHooks:
         assert methods == ["rwr"] * 4 + ["diamond"] * 4 + ["neighbor"] * 4
         assert all(d == i + 1 for i, (_m, d, _t) in enumerate(calls[:4]))
         assert {t for _m, _d, t in calls} == {4}
+
+
+# ---- 无损提速等价性(2026-12-12):批量去重计算 vs 逐候选调用 ----
+
+def _diamond_reference(ctx, seeds, n):
+    """提速前 diamond_expand 的逐步逻辑(逐候选用 _diamond_pvalue),作等价性
+    对照。只活在测试里:生产代码不留第二份算法实现。"""
+    nodes, _idx, _Mt, degree_map = ctx
+    g = dmo._graph_from_ctx(ctx)
+    adjacency = {v: set(g[v]) for v in nodes}
+    seed_in, _out = dmo._seeds_intersect(ctx, seeds)
+    module, mod_set, join = list(seed_in), set(seed_in), []
+    cands = [v for v in nodes if v not in mod_set]
+    n_target = dmo._module_size(n)
+    while len(module) < n_target and cands:
+        best = None
+        for v in cands:
+            k = len(adjacency[v] & mod_set)
+            p = (1.0 if k == 0 else
+                 dmo._diamond_pvalue(k, len(mod_set), int(degree_map[v]), len(nodes)))
+            key = (p, -k, v)
+            if best is None or key < best:
+                best = key
+        cands.remove(best[2])
+        module.append(best[2])
+        mod_set.add(best[2])
+        join.append(best[2])
+    return join
+
+
+class TestDiamondSpeedupEquivalence:
+    def test_batch_pvalue_equals_scalar(self):
+        """批量形与逐个调用逐元素完全相等。含边界:k_out=1、k_out=度数、
+        k_out=模块大小、真实图量级的参数。"""
+        for M, n_mod in ((6, 2), (10, 9), (300, 7), (300, 250), (15882, 1161)):
+            pairs = [(k_out, k) for k in (1, 2, 5, 50, 300, 2000) if k <= M
+                     for k_out in range(0, min(k, n_mod) + 1)]
+            batch = dmo._diamond_pvalues([p[0] for p in pairs], n_mod,
+                                         [p[1] for p in pairs], M)
+            for (k_out, k), val in zip(pairs, batch):
+                assert float(val) == dmo._diamond_pvalue(k_out, n_mod, k, M)
+
+    @pytest.mark.parametrize("graph_kind,seed", [
+        ("ba", 0), ("ba", 1), ("regular", 0), ("regular", 1), ("regular", 2)])
+    def test_join_order_identical_to_scalar_reference(self, graph_kind, seed):
+        """扩张顺序与提速前的逐候选实现完全相同。正则图度数全同 → p 值大量
+        并列,专测 tie-break(p 升序 → k_out 降序 → 基因字典序)未被改动;
+        BA 图度数异质,覆盖一般情形。"""
+        if graph_kind == "ba":
+            g = nx.barabasi_albert_graph(150, 3, seed=seed)
+        else:
+            g = nx.random_regular_graph(4, 150, seed=seed)
+        assert nx.is_connected(g)
+        g = nx.relabel_nodes(g, {i: f"G{i:03d}" for i in g.nodes})
+        ctx = _ctx_from_graph(g)
+        rng = np.random.default_rng(seed)
+        for _ in range(4):
+            seeds = sorted(rng.choice(sorted(g.nodes),
+                                      size=int(rng.integers(1, 60)),
+                                      replace=False).tolist())
+            k_add = int(rng.integers(1, 40))
+            n = len(seeds) + k_add          # 种子全在图内 → 恰好新增 k_add 个
+            got = dmo.diamond_expand(ctx, seeds, n=n)
+            assert got["join_order"] == _diamond_reference(ctx, seeds, n)
+            assert len(got["join_order"]) == k_add

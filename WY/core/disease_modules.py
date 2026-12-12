@@ -86,10 +86,24 @@ def _diamond_pvalue(k_out: int, n_mod: int, k: int, M: int) -> float:
     return float(hypergeom.sf(k_out - 1, M, n_mod, k))
 
 
+def _diamond_pvalues(k_out, n_mod: int, k, M: int):
+    """_diamond_pvalue 的批量形:同一表达式的向量化调用,逐元素结果与逐个
+    调用完全相同(等价性由 test_disease_modules 钉住,公式改动两处同步)。
+    一步内不同的 (k_out, k) 组合有限,去重后一次算完——逐候选调 scipy 是
+    真实 LCC 大种子集实跑的主成本项(2026-12-12 无损提速)。"""
+    import numpy as np
+    from scipy.stats import hypergeom
+
+    return hypergeom.sf(np.asarray(k_out, dtype=int) - 1, M, n_mod,
+                        np.asarray(k, dtype=int))
+
+
 def diamond_expand(ctx, seeds, n=None, step_progress=None) -> dict:
     """DIAMOnD 扩张(Ghiassian 2015,严格按原文逐步度校正超几何):
     每步对全部候选重算超几何尾部 p(陷阱#1:先正确后优化,不做增量优化),
-    取最小者入模。tie-break 为原文未定义的复现性微决策,钉死:
+    取最小者入模。p 值按 (k_out, 度数) 组合去重后批量计算(2026-12-12 无损
+    提速):同一步内组合重复率很高,逐候选调 scipy 是真实图的主成本项;数值
+    与逐个计算完全相同,等价性由 test_disease_modules 钉住。tie-break 为原文未定义的复现性微决策,钉死:
     p 升序 → k_out 降序(连接更多者优先,贴近原文意图)→ 基因字典序
     (可复现红线 §1.2-8 同款)。种子先交集(陷阱#3)。
     step_progress: 可选 (method, done, total) 回调,每入模一步上报一次——
@@ -109,14 +123,22 @@ def diamond_expand(ctx, seeds, n=None, step_progress=None) -> dict:
     while len(module) < n_target and candidates:
         M = len(nodes)
         n_mod = len(mod_set)
+        k_out = [len(adjacency[v] & mod_set) for v in candidates]
+        # p 值按 (k_out, 度数) 组合去重后批量计算(2026-12-12 无损提速):同一步
+        # 内组合重复率很高(真实 LCC 万级种子实测 9,050 个候选只有 2,003 种
+        # 组合),逐候选调 scipy 是主成本项。k_out=0 → sf(-1,…)≡1.0 恒成立
+        # (数学恒等,非近似),不进批量。每步仍对全部候选重算,不做增量优化
+        # (陷阱#1 不变);tie-break 与逐步取最小者的语义逐字未动。
+        linked = sorted({(k, int(degree_map[v]))
+                         for v, k in zip(candidates, k_out) if k > 0})
+        p_of: dict[tuple[int, int], float] = {}
+        if linked:
+            p_of = dict(zip(linked, (float(x) for x in _diamond_pvalues(
+                [q[0] for q in linked], n_mod, [q[1] for q in linked], M))))
         best_key, best_v = None, None
-        for v in candidates:
-            k_out = len(adjacency[v] & mod_set)
-            # k_out=0 → sf(-1,…)≡1.0 恒成立(数学恒等,非近似)——免 scipy 调用;
-            # 真实 LCC(1.5 万节点)实跑的主成本项,早期步骤绝大多数候选免算
-            p = (1.0 if k_out == 0
-                 else _diamond_pvalue(k_out, n_mod, int(degree_map[v]), M))
-            key = (p, -k_out, v)
+        for v, k in zip(candidates, k_out):
+            p = p_of[(k, int(degree_map[v]))] if k > 0 else 1.0
+            key = (p, -k, v)
             if best_key is None or key < best_key:
                 best_key, best_v = key, v
         module.append(best_v)
