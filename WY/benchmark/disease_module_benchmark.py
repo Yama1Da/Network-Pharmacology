@@ -2,8 +2,9 @@
 
 协议(定死,可复现):DisGeNET curated 关联按证据分分层(高分池=留一法对象,
 低分池=泛化检验);每轮从 T_D 随机隐藏 20% 已知疾病基因 → 三方法+共识各自
-扩张 → Recall@N(被隐藏基因被捞回的比例),重复 100 次取均值±标准差;
-分层报告(高分/低分)。预期结论:共识的 Recall@N 优于任何单方法——若不
+新增 K 个基因 → Recall@K(新增列表中被隐藏基因占全部隐藏基因的比例),
+重复 100 次取均值±标准差;
+分层报告(高分/低分)。预期结论:共识的 Recall@K 优于任何单方法——若不
 成立,模块 C 降级为"多算法对照展示"(方案 §8 风险表),本表即裁决依据。
 
 陷阱钉死(清单 §1.8,实现处再各钉一次):
@@ -11,7 +12,9 @@
      最后一道闸;tests 用违规输入验证闸会响)
   2) 100 次重复的隐藏抽样用 np.random.SeedSequence.spawn 派生独立流——
      全部同种子会产生完全相同的隐藏集(样本量虚而不实)
-  3) Recall@N 的 N 与扩张规模 N 是同一个值(下方协议内注释钉死)
+  3) Recall@K 的 K = 每轮各方法**新增**的基因数,三方法与共识列表等长
+     (下方协议内注释钉死;2026-12-13 由"模块总规模 N"修订为"新增数 K",
+     台账 B14——旧语义下种子数 ≥ N 即零扩张、召回恒 0)
   4) DisGeNET 拉取走一期既有缓存与限流(fetch_disease_targets_disgenet,
      不绕开 http_client)
 
@@ -30,7 +33,7 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-BENCHMARK_SCHEMA = "disease_module_benchmark.v1"
+BENCHMARK_SCHEMA = "disease_module_benchmark.v2"
 
 
 def assert_no_leak(hidden: set, seeds, repeat_no: int) -> None:
@@ -81,17 +84,26 @@ def _consensus_ranking(module_ranks: dict[str, dict[str, int]]) -> pd.DataFrame:
 
 def leave_one_out_protocol(ctx, assoc: pd.DataFrame, t_d, *,
                            n_repeats: int = 100, hide_frac: float = 0.2,
-                           n=None, base_seed: int = 0,
+                           k_add: int = 100, base_seed: int = 0,
                            score_threshold=None) -> dict:
     """留一法协议(§4.3,纯函数,ctx 注入)。返回:
-      table: method × stratum(overall/high/low)的 Recall@N 均值±标准差;
+      table: method × stratum(overall/high/low)的 Recall@K 均值±标准差;
       consensus_wins: 共识 overall ≥ 每个单方法 overall(§4.3 预期,裁决列);
-      audit: 每轮隐藏清单(切分清单,进参数快照 §5.1)。
-    N 语义(陷阱#3):Recall@N 的 N = 扩张规模 N,同一个值,共识模块同取
-    前 N 个(Borda 排名),三方法+共识口径完全可比。"""
+      audit: 每轮隐藏清单与各方法实际新增数(切分清单,进参数快照 §5.1)。
+    K 语义(2026-12-13,负责人选 (c);陷阱#3 修订):k_add = 每轮各方法**新增**
+    的基因数,Recall@K 的 K 即此值;三方法与共识都恰好取 k_add 个新增基因
+    (共识 = Borda 排名里前 k_add 个**新增**基因),四者口径完全可比。扩张器内部的 N 是模块
+    总规模,本协议按轮换算:N = 轮内落在 LCC 的种子数 + k_add。
+    此前协议把模块总规模 N(默认 100)直接当扩张规模:种子数 ≥ N 时三方法零
+    扩张、召回恒 0 而 consensus_wins 空真(肝癌 1451 个靶点实跑暴露,台账
+    B14)。共识成员口径未变:Borda 排名(种子在前)去掉种子后的前 k_add 个,
+    与旧实现在 N = 种子数 + k_add 时取前 N 行的结果相同——按此跑出的肝癌
+    基线数字可沿用。"""
     from WY.core import disease_modules as dmo
 
-    n_target = dmo._module_size(n)
+    k_add = int(k_add)
+    if k_add < 1:
+        raise ValueError(f"k_add 必须 ≥ 1(每轮各方法新增的基因数),收到 {k_add}")
     _nodes, idx, _Mt, _degree_map = ctx
     pool = sorted({str(g).strip().upper() for g in t_d if str(g).strip().upper() in idx})
     out_of_lcc = sorted({str(g).strip().upper() for g in t_d
@@ -116,13 +128,25 @@ def leave_one_out_protocol(ctx, assoc: pd.DataFrame, t_d, *,
         seeds = [g for g in pool if g not in hidden]
         # 防泄漏最后一道闸(陷阱#1):隐藏池与种子集绝不能相交
         assert_no_leak(hidden, seeds, i)
+        # 扩张器的 N 是模块总规模 → 换算成 种子数 + k_add,恰好新增 k_add 个
+        n_target = sum(1 for g in seeds if g in idx) + k_add
         modules, joins = {}, {}
         for m, expand in expanders.items():
             res = expand(seeds)
+            if len(res["join_order"]) != k_add:
+                # 响亮拒绝,不产出被稀释的召回:候选不足,或 RWR 的 top_nonseed
+                # 上限(config.RWR_CACHE_TOP_N)小于 k_add
+                raise RuntimeError(
+                    f"第 {i} 轮 {m} 仅新增 {len(res['join_order'])} 个(应为 "
+                    f"{k_add})——候选不足或 RWR 缓存 top_nonseed 上限过小")
             modules[m], joins[m] = res["module"], res["join_order"]
         ranking = _consensus_ranking(
             {m: dmo._method_ranks(modules[m], joins[m]) for m in modules})
-        modules["consensus"] = list(ranking["gene"].head(n_target))  # 同一 N(陷阱#3)
+        # 同一个 K(陷阱#3):共识取 Borda 排名中前 k_add 个**新增**基因,与单
+        # 方法列表等长。排名表里种子在前(三方法给种子的秩完全相同),必须先
+        # 排除种子——直接取前 k_add 行取到的是种子,召回恒 0(2026-12-13 测试抓到)
+        joined = set().union(*(set(j) for j in joins.values()))
+        modules["consensus"] = [g for g in ranking["gene"] if g in joined][:k_add]
         hidden_set = set(hidden)
         rec = {}
         for m, mod in modules.items():
@@ -137,8 +161,11 @@ def leave_one_out_protocol(ctx, assoc: pd.DataFrame, t_d, *,
                                if n_low else None),
             }
         records.append(rec)
+        n_added = {m: len(j) for m, j in joins.items()}
+        n_added["consensus"] = len(modules["consensus"])
         audit.append({"repeat": i, "hidden": sorted(hidden_set),
-                      "n_seeds": len(seeds)})
+                      "n_seeds": len(seeds), "n_module": n_target,
+                      "n_added": n_added})
 
     table_rows = []
     for m in records[0]:
@@ -162,7 +189,8 @@ def leave_one_out_protocol(ctx, assoc: pd.DataFrame, t_d, *,
                    else "共识 Recall@N 未优于单方法——按方案 §4.3 回 §8 风险预案,"
                         "模块 C 降级为多算法对照展示")
     return {"schema": BENCHMARK_SCHEMA,
-            "n": n_target, "n_repeats": int(n_repeats),
+            "k_add": int(k_add), "n_module": int(n_target),
+            "n_repeats": int(n_repeats),
             "hide_frac": float(hide_frac), "base_seed": int(base_seed),
             "pool_size": len(pool), "out_of_lcc": out_of_lcc,
             "strata": {"high": sorted(high), "low": sorted(low),
@@ -202,7 +230,7 @@ def load_t_d(disease_name: str) -> list[str]:
 
 
 def run_benchmark(disease_name: str, *, species: str = "Human",
-                  n_repeats: int = 100, hide_frac: float = 0.2, n=None,
+                  n_repeats: int = 100, hide_frac: float = 0.2, k_add: int = 100,
                   base_seed: int = 0, score_threshold=None) -> dict:
     """基准入口:取数(一期缓存)→ LCC ctx → 协议 → 结果(附疾病名)。"""
     from WY.core.network_algorithms import _lcc_context
@@ -211,7 +239,8 @@ def run_benchmark(disease_name: str, *, species: str = "Human",
     t_d = load_t_d(disease_name)
     ctx = _lcc_context(species)
     res = leave_one_out_protocol(ctx, assoc, t_d, n_repeats=n_repeats,
-                                 hide_frac=hide_frac, n=n, base_seed=base_seed,
+                                 hide_frac=hide_frac, k_add=k_add,
+                                 base_seed=base_seed,
                                  score_threshold=score_threshold)
     res["disease"] = disease_name
     return res
@@ -243,18 +272,20 @@ def main(argv=None) -> int:
     ap.add_argument("--disease", required=True, help="疾病名(英文,一期命名)")
     ap.add_argument("--repeats", type=int, default=100)
     ap.add_argument("--hide-frac", type=float, default=0.2)
-    ap.add_argument("--n", type=int, default=None, help="扩张规模 N(默认 config)")
+    ap.add_argument("--add", type=int, default=100,
+                    help="每轮各方法新增基因数 K(Recall@K;默认 100)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--score-threshold", type=float, default=None)
     ap.add_argument("--out", required=True, help="结果目录")
     args = ap.parse_args(argv)
     try:
         res = run_benchmark(args.disease, n_repeats=args.repeats,
-                            hide_frac=args.hide_frac, n=args.n,
+                            hide_frac=args.hide_frac, k_add=args.add,
                             base_seed=args.seed,
                             score_threshold=args.score_threshold)
         paths = save_results(res, args.out)
-        print(json.dumps({"disease": args.disease,
+        print(json.dumps({"disease": args.disease, "k_add": res["k_add"],
+                          "n_module": res["n_module"],
                           "consensus_wins": res["consensus_wins"],
                           "paths": paths}, ensure_ascii=False))
         return 0
