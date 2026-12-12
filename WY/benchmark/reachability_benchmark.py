@@ -2,8 +2,14 @@
 产出负责人复核签字后才进参数快照)。
 
 真值纪律:定点靶点来自 **1.10 精选 CSV**(硬闸——不收临时手填清单);
-"待定/否决"行不计入真值(宁缺毋滥)。非定点 = **同药**其余 ChEMBL 活性靶点
+"待定/否决"行不计入真值(宁缺毋滥)。非定点 = **同药**其余有活性明细的靶点
 (陷阱#1:拿别的药的靶点当对照会让 AUROC 虚高到没有意义)。
+
+输入口径(2026-12-12,负责人选 A):个案读**一期 merged 靶点缓存**——生产三处
+调用点喂给 compute_reachability 的同一张表(ChEMBL 经黑名单/pChEMBL 阈值/佐证
+过滤后并入 DGIdb)。此前读原始 ChEMBL 缓存:黑名单在标定里从不生效(实测
+metformin 322 行含 LMNA/GMNN/CYP),标定量的不是生产管线。RWR 基线种子 =
+merged 表全部基因,与生产 run_network_tests_task 的 drug_seeds 同源同参数。
 
 标定硬性项(§1.7,2026-11-27 负责人核可,全部落进本文件):
   1. w_unknown 网格必测五点 {0.3, 0.4, 0.5, 0.7, 1.0}——1.0 = demote-only
@@ -150,30 +156,35 @@ def recall_at_k(ranked: list[str], curated: set, k: int) -> float:
 # ---- 药个案(复用 compute_reachability 与 build_reach_compare,禁止复制) ----
 
 def load_drug_targets_cache(drug: str):
-    """同药 ChEMBL 靶点缓存(缓存命中即用;缺失返回 None 由调用方 skip 记账,
-    不联网——批量补缓存走一期分析链路)。"""
+    """同药 merged 靶点缓存(一期整合产物;缓存命中即用,缺失返回 None 由调用方
+    skip 记账,不联网——批量补缓存走一期分析链路 get_drug_targets_merged)。
+    口径对齐生产(2026-12-12,负责人选 A):与 retrieve/analysis 喂给
+    compute_reachability 的同一张表;文件名带 TARGET_FILTER_VERSION 前缀,
+    过滤规则升级后只认当前版本(旧版本 merged 自然读不到)。"""
     from WY import config
     from WY.core.caching import open_named_csv_cache
 
     _p, cached = open_named_csv_cache(
-        config.DRUG_CACHE_DIR, "ChEMBL_", drug,
-        label=f"ChEMBL targets for '{drug}'")
+        config.MERGED_CACHE_DIR, config.MERGED_DRUG_PREFIX, drug,
+        label=f"merged drug targets for '{drug}'")
     return cached
 
 
 def drug_case(ctx, drug: str, curated: set, *,
               species: str = "Human",
               baseline_seed_scores: dict | None = None) -> dict | None:
-    """单药个案:同药靶点缓存 → compute_reachability(逐靶点 R/档)→
+    """单药个案:同药 merged 靶点缓存 → compute_reachability(逐靶点 R/档)→
     定点 vs 非定点的 R 区分度(AUROC+MWU)→ build_reach_compare 的
-    等权/加权双排序底稿。非定点 = 同药其余活性靶点(陷阱#1)。"""
+    等权/加权双排序底稿。非定点 = 同药其余有活性明细的靶点(陷阱#1)。
+    RWR 基线种子 = merged 全部基因(大写去重),与生产 drug_seeds 同源;
+    生产侧多传的 annotate(疾病基因标注)只附加非种子行标注,不改种子得分。"""
     from WY.core import reachability as rch
     from WY.core.network_algorithms import run_rwr_cached
     from WY.core.reach_compare import build_reach_compare
 
     targets = load_drug_targets_cache(drug)
     if targets is None or targets.empty:
-        logger.warning("跳过 %s:ChEMBL 缓存缺失(不联网补抓)", drug)
+        logger.warning("跳过 %s:merged 靶点缓存缺失(不联网补抓)", drug)
         return None
     res = rch.compute_reachability(targets, drug)
     detail = res["targets"]
@@ -324,19 +335,23 @@ def run_calibration(ctx, curated_csv: str, *, k: int = 100,
         if c is not None:
             cases.append(c)
     if not cases:
-        raise RuntimeError("无可用个案(ChEMBL/RWR 缓存均缺,先走一期分析链路)")
+        raise RuntimeError("无可用个案(merged 靶点缓存/RWR 均缺,先走一期分析链路)")
     table = grid_scan(cases, curated_map, k=k, grid=grid,
                       coverage_threshold=coverage_threshold)
     mf = metformin_case(cases, curated_map, k=3, grid=grid)
     from WY import config
 
+    # TFV 入账(2026-12-12,选 A):个案读 merged 后结果随过滤规则版本而变,
+    # 日志行与 summary 须能定位"哪一版过滤规则下的标定"
     log_line = (f"{datetime_now():%Y-%m-%d %H:%M:%S} | "
                 f"PK_NORM_VERSION={config.PK_NORM_VERSION} | "
+                f"TARGET_FILTER_VERSION={config.TARGET_FILTER_VERSION} | "
                 f"{_git_short()} | seed={seed} | k={k},test_frac={test_frac},"
                 f"grid={list(grid)},include_test={include_test} | "
                 f"drugs_calib={len(split['calib'])},cases={len(cases)}\n")
     _append_log(log_line)
     return {"schema": BENCHMARK_SCHEMA, "split": split,
+            "target_filter_version": int(config.TARGET_FILTER_VERSION),
             "table": table, "metformin_case": mf,
             "cases": [{"drug": c["drug"], "coverage": c["coverage"],
                        "metrics": c["metrics"]} for c in cases],

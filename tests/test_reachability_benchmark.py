@@ -163,9 +163,17 @@ class TestGridAndCalibration:
         hi10 = table[(table["w_unknown"] == 1.0) & (table["stratum"] == "high")]
         assert hi10["delta_recall"].iloc[0] < hi["delta_recall"].iloc[0]
 
-    def test_run_calibration_end_to_end(self, monkeypatch, tmp_path):
-        """合成桩全链路:沙箱归一化缓存 + ChEMBL/RWR 桩 → 标定组网格 +
-        metformin 工况 + experiments.log 追加;隔离断言全程在位。"""
+    @pytest.mark.parametrize("seed", [0, 3])
+    def test_run_calibration_end_to_end(self, monkeypatch, tmp_path, seed):
+        """合成桩全链路:沙箱归一化缓存 + merged/RWR 桩 → 标定组网格 +
+        metformin 工况;隔离断言全程在位。桩为 merged 缓存形态(选 A 后标定读
+        merged),并钉 RWR 种子 = merged 全部基因(含 DGIdb 独有基因)——与生产
+        drug_seeds 同源。两个切分种子(台账 B15):seed=0 时 metformin 落测试组
+        (钉隔离:测试组药物不被加载),seed=3 时落标定组(钉失真工况确实被跑到)。
+        日志改捕获(台账 B13):此前写真实 experiments.log,每跑一次测试就往
+        审计日志追加一行沙箱行。"""
+        log_lines: list[str] = []
+        monkeypatch.setattr(rb, "_append_log", log_lines.append)
         monkeypatch.setattr(config, "PK_NORM_VERSION", 7, raising=False)
         raw = os.path.join(config.CACHE_DIR, config.PKDB_CACHE_SUBDIR)
         os.makedirs(raw, exist_ok=True)
@@ -199,24 +207,33 @@ class TestGridAndCalibration:
 
         rch.build_normalized_cache(force=True)
 
+        # merged 缓存形态(选 A):逐条 ChEMBL 明细分号串联、位置对齐;
+        # 纯 DGIdb 基因无活性明细(两明细列为空)
         targets = {
-            "metformin": pd.DataFrame({
-                "approvedSymbol": ["LMNA", "OCT1"],
-                "assay_type": ["F", "F"],
-                "pchembl_value": [8.46, 4.7]}),  # LMNA→3.5nM(reachable,R 大);
-            # OCT1→20µM(R≈0.39,partial)
-            "ramipril": pd.DataFrame({
-                "approvedSymbol": ["ACE"],
-                "assay_type": ["F"],
-                "pchembl_value": [8.3]}),        # → ≈5nM(reachable)
+            "metformin": pd.DataFrame([
+                {"approvedSymbol": "LMNA", "chmbl_assay_types": "F",
+                 "chmbl_pchembl_values": "8.46"},   # LMNA→3.5nM(reachable,R 大)
+                {"approvedSymbol": "OCT1", "chmbl_assay_types": "F",
+                 "chmbl_pchembl_values": "4.7"},    # OCT1→20µM(R≈0.39,partial)
+                {"approvedSymbol": "U1", "chmbl_assay_types": None,
+                 "chmbl_pchembl_values": None},     # DGIdb 独有 → unknown
+            ]),
+            "ramipril": pd.DataFrame([
+                {"approvedSymbol": "ACE", "chmbl_assay_types": "F",
+                 "chmbl_pchembl_values": "8.3"},    # → ≈5nM(reachable)
+                {"approvedSymbol": "U1", "chmbl_assay_types": None,
+                 "chmbl_pchembl_values": None},     # DGIdb 独有 → unknown
+            ]),
         }
         monkeypatch.setattr(rb, "load_drug_targets_cache",
                             lambda drug: targets.get(drug))
         import WY.core.network_algorithms as na
 
-        monkeypatch.setattr(
-            na, "run_rwr_cached",
-            lambda seeds, species="Human", **kw: {
+        rwr_calls: set = set()
+
+        def fake_rwr(seeds, species="Human", **kw):
+            rwr_calls.add(frozenset(seeds))
+            return {
                 "ok": True,
                 "seeds": [{"gene": g, "score": s} for g, s in
                           {"LMNA": 0.020, "OCT1": 0.016, "SLC22A1": 0.014,
@@ -225,7 +242,9 @@ class TestGridAndCalibration:
                 "top_nonseed": [{"gene": g, "score": s} for g, s in
                                 (("U1", 0.025), ("U2", 0.022))],
                 "coverage": {"seed_in_lcc": len(seeds), "seed_total": len(seeds)},
-            })
+            }
+
+        monkeypatch.setattr(na, "run_rwr_cached", fake_rwr)
         csv_path = tmp_path / "curated.csv"
         csv_path.write_text(
             "drug,label_mechanism_targets,decision\n"
@@ -233,8 +252,92 @@ class TestGridAndCalibration:
             "ramipril,ACE,确认\n"
             "caffeine,ADORA2A,待定\n", encoding="utf-8")
         res = rb.run_calibration(None, str(csv_path), k=4, test_frac=0.3,
-                                 seed=0, include_test=False)
+                                 seed=seed, include_test=False)
         assert res["split"]["stratified"] is False        # CSV 无类别列,如实单层
         assert set(res["table"]["w_unknown"]) == set(rb.W_UNKNOWN_GRID)
         assert "metformin_case" in res
-        assert os.path.isfile(os.path.join("WY", "benchmark", "experiments.log"))
+        # 日志只追加一行,带两个版本戳(选 A 后结果随过滤规则版本而变)
+        assert len(log_lines) == 1
+        assert f"PK_NORM_VERSION={config.PK_NORM_VERSION}" in log_lines[0]
+        assert f"TARGET_FILTER_VERSION={config.TARGET_FILTER_VERSION}" in log_lines[0]
+        assert res["target_filter_version"] == config.TARGET_FILTER_VERSION
+        # 两药 70/30 切分:一组一药。隔离纪律(§5.2-2)要求测试组药物不被加载——
+        # RWR 只以标定组那一个药的 merged 全部基因调用(含 DGIdb 独有基因 U1)
+        calib, test = res["split"]["calib"], res["split"]["test"]
+        assert len(calib) == 1 and len(test) == 1
+        assert set(calib) | set(test) == {"metformin", "ramipril"}
+        expected = {"LMNA", "OCT1", "U1"} if calib == ["metformin"] else {"ACE", "U1"}
+        assert rwr_calls == {frozenset(expected)}
+        if calib == ["metformin"]:
+            # metformin 落标定组:低覆盖失真工况(硬性项#3)在端到端层面被跑到
+            assert res["metformin_case"]["ok"] is True
+
+
+# ---- 输入口径(选 A,2026-12-12):标定读 merged 缓存,与生产同一张表 ----
+
+def _write_csv(path, frame):
+    from WY.core.caching import save_csv_cache
+
+    save_csv_cache(frame, path, skip_empty=False)
+    return path
+
+
+class TestMergedInput:
+    def test_loader_reads_merged_and_ignores_raw_cache(self):
+        """读的是 merged 缓存;同药原始 ChEMBL 缓存存在也不读(旧口径位置);
+        只有原始缓存的药 → None(调用方 skip,不联网)。"""
+        from WY.core.text_utils import safe_name
+
+        merged = pd.DataFrame([{"approvedSymbol": "TP53", "source_chmbl": 1,
+                                "source_dgidb": 0, "source_count": 1,
+                                "chmbl_assay_types": "F",
+                                "chmbl_pchembl_values": "7.0"}])
+        _write_csv(os.path.join(
+            config.MERGED_CACHE_DIR,
+            f"{config.MERGED_DRUG_PREFIX}{safe_name('probeA')}.csv"), merged)
+        raw = pd.DataFrame([{"approvedSymbol": "LMNA", "assay_type": "F",
+                             "pchembl_value": 9.0}])
+        for drug in ("probeA", "probeB"):
+            _write_csv(os.path.join(config.DRUG_CACHE_DIR,
+                                    f"ChEMBL_{safe_name(drug)}.csv"), raw)
+        got = rb.load_drug_targets_cache("probeA")
+        assert list(got["approvedSymbol"]) == ["TP53"]
+        assert rb.load_drug_targets_cache("probeB") is None
+
+    def test_loader_pins_current_filter_version(self):
+        """文件名带 TARGET_FILTER_VERSION 前缀:旧过滤版本的 merged 读不到。"""
+        from WY.core.text_utils import safe_name
+
+        merged = pd.DataFrame([{"approvedSymbol": "TP53", "source_chmbl": 1,
+                                "source_dgidb": 0, "source_count": 1}])
+        old_prefix = f"merged_drug_v{int(config.TARGET_FILTER_VERSION) - 1}_"
+        _write_csv(os.path.join(
+            config.MERGED_CACHE_DIR,
+            f"{old_prefix}{safe_name('probeV')}.csv"), merged)
+        assert rb.load_drug_targets_cache("probeV") is None
+
+    def test_production_merge_respects_blacklist_through_loader(self, monkeypatch):
+        """生产整合 → 标定读取 全链:黑名单基因进不了 merged,因而进不了标定;
+        DGIdb 独有基因以无活性明细的形态进入(排序全域与生产一致)。"""
+        from WY.core import targets as tg
+
+        no_std = {"standard_type": None, "standard_value": None,
+                  "standard_units": None}
+        monkeypatch.setattr(config, "CHEMBL_PCHEMBL_THRESHOLD", 6.0)
+        monkeypatch.setattr(config, "CHEMBL_TARGET_BLACKLIST", ("LMNA",))
+        monkeypatch.setattr(config, "CHEMBL_CORROBORATION_REQUIRED", False)
+        monkeypatch.setattr(config, "DGIDB_MIN_SCORE", 0.3)
+        monkeypatch.setattr(tg, "fetch_drug_targets_chembl", lambda name: (
+            pd.DataFrame([
+                {"approvedSymbol": "LMNA", "assay_type": "F",
+                 "pchembl_value": 9.0, **no_std},
+                {"approvedSymbol": "TP53", "assay_type": "F",
+                 "pchembl_value": 7.0, **no_std},
+            ]), "stub"))
+        monkeypatch.setattr(tg, "fetch_drug_targets_dgidb", lambda name: (
+            pd.DataFrame([{"approvedSymbol": "KRAS", "interaction_score": 0.9,
+                           "interaction_pmids": "1"}])))
+        merged = tg.get_drug_targets_merged("probeC")
+        assert "LMNA" not in set(merged["approvedSymbol"])
+        got = rb.load_drug_targets_cache("probeC")
+        assert set(got["approvedSymbol"]) == {"TP53", "KRAS"}
