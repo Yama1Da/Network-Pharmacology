@@ -139,6 +139,75 @@ class TestMetforminCase:
         assert "demote_only" in mf["recommendation"]
 
 
+# ---- 边界敏感性对照表(方案 §3.2;负责人 2026-12-13 定:只进标定输出一张表) ----
+
+def _s(reachable_min, drug_tier, counts, n_changed):
+    """boundary_sensitivity 单行同形桩(表构造只吃这些键)。"""
+    return {"reachable_min": reachable_min,
+            "occupancy": reachable_min / (1.0 + reachable_min),
+            "tier_counts": counts, "drug_tier": drug_tier,
+            "n_changed": n_changed, "changed": []}
+
+
+class TestSensitivityTable:
+    def test_shape_and_tier_changed(self):
+        """行 = 药 × 边界;group 按切分清单标注;tier_changed 三态
+        (主定义与该边界不同 → True;相同 → False;全 unknown → None);
+        changed_frac = n_changed / n_computed。"""
+        cases = [
+            {"drug": "lo", "coverage": 0.9, "drug_tier": "reachable",
+             "n_computed": 4,
+             "sensitivity": [_s(3.0, "reachable",
+                                {"reachable": 2, "partial": 1, "unreachable": 1}, 0),
+                             _s(9.0, "partial",
+                                {"reachable": 1, "partial": 2, "unreachable": 1}, 1)]},
+            {"drug": "hi", "coverage": 0.1, "drug_tier": "reachable",
+             "n_computed": 4,
+             "sensitivity": [_s(3.0, "reachable",
+                                {"reachable": 3, "partial": 1, "unreachable": 0}, 0),
+                             _s(9.0, "reachable",
+                                {"reachable": 2, "partial": 2, "unreachable": 0}, 1)]},
+        ]
+        split = {"calib": ["lo"], "test": ["hi"]}
+        tab = rb.sensitivity_table(cases, split)
+        assert list(tab.columns) == list(rb.SENSITIVITY_TABLE_COLUMNS)
+        assert len(tab) == 4 and set(tab["drug"]) == {"lo", "hi"}
+        assert set(tab.loc[tab["drug"] == "lo", "group"]) == {"calib"}
+        assert set(tab.loc[tab["drug"] == "hi", "group"]) == {"test"}
+        lo9 = tab[(tab["drug"] == "lo") & (tab["reachable_min"] == 9.0)].iloc[0]
+        assert lo9["tier_main"] == "reachable" and lo9["drug_tier"] == "partial"
+        assert bool(lo9["tier_changed"]) is True
+        assert lo9["changed_frac"] == pytest.approx(0.25)
+        hi9 = tab[(tab["drug"] == "hi") & (tab["reachable_min"] == 9.0)].iloc[0]
+        assert hi9["tier_changed"] is False or bool(hi9["tier_changed"]) is False
+        assert hi9["n_reachable"] == 2 and hi9["n_partial"] == 2
+
+    def test_all_unknown_drug_keeps_rows_with_nulls(self):
+        """全 unknown 的药(无判档靶点):drug_tier/tier_changed 为 None、计数 0、
+        changed_frac None——如实留行,不静默删。"""
+        cases = [{"drug": "empty", "coverage": 0.0, "drug_tier": "unknown",
+                  "n_computed": 0,
+                  "sensitivity": [_s(3.0, None,
+                                     {"reachable": 0, "partial": 0,
+                                      "unreachable": 0}, 0),
+                                  _s(9.0, None,
+                                     {"reachable": 0, "partial": 0,
+                                      "unreachable": 0}, 0)]}]
+        tab = rb.sensitivity_table(cases, None)
+        assert len(tab) == 2
+        assert (tab["drug_tier"].isna()).all() and (tab["tier_changed"].isna()).all()
+        assert (tab[["n_reachable", "n_partial", "n_unreachable"]] == 0).all().all()
+        assert tab["changed_frac"].isna().all()
+        assert (tab["group"] == "").all()   # 无切分清单 → 如实空串
+
+    def test_case_without_sensitivity_omitted(self):
+        """个案例外缺 sensitivity 键(旧桩/异常路径):该药不出行,不臆造。"""
+        tab = rb.sensitivity_table([{"drug": "x", "coverage": 0.5,
+                                     "drug_tier": "reachable",
+                                     "n_computed": 3}], None)
+        assert tab.empty
+
+
 # ---- 网格扫描与编排 ----
 
 class TestGridAndCalibration:
@@ -253,9 +322,19 @@ class TestGridAndCalibration:
             "caffeine,ADORA2A,待定\n", encoding="utf-8")
         res = rb.run_calibration(None, str(csv_path), k=4, test_frac=0.3,
                                  seed=seed, include_test=False)
+        assert res["schema"] == rb.BENCHMARK_SCHEMA
         assert res["split"]["stratified"] is False        # CSV 无类别列,如实单层
         assert set(res["table"]["w_unknown"]) == set(rb.W_UNKNOWN_GRID)
         assert "metformin_case" in res
+        # 边界敏感性对照(v2 增):行 = 标定组药 × 两档边界;主定义药级档在列
+        # (桩世界:metformin 有暴露且 LMNA/OCT1 判档 → reachable;
+        #  ramipril 无物质节点、无暴露 → unknown,行内计数如实为 0)
+        sens = res["sensitivity"]
+        assert set(sens["drug"]) == set(res["split"]["calib"])
+        assert set(sens["reachable_min"]) == {3.0, 9.0}
+        exp_tier = {"metformin": "reachable",
+                    "ramipril": "unknown"}[res["split"]["calib"][0]]
+        assert (sens["tier_main"] == exp_tier).all()
         # 日志只追加一行,带两个版本戳(选 A 后结果随过滤规则版本而变)
         assert len(log_lines) == 1
         assert f"PK_NORM_VERSION={config.PK_NORM_VERSION}" in log_lines[0]
@@ -341,3 +420,33 @@ class TestMergedInput:
         assert "LMNA" not in set(merged["approvedSymbol"])
         got = rb.load_drug_targets_cache("probeC")
         assert set(got["approvedSymbol"]) == {"TP53", "KRAS"}
+
+
+# ---- 落盘(v2):summary.json + grid_table.csv + sensitivity_table.csv ----
+
+def test_save_results_writes_three_files(tmp_path):
+    """标定产出三件:v2 增 sensitivity_table.csv;两张 DataFrame 表不进
+    summary.json(与 grid_table 同款纪律)。"""
+    table = pd.DataFrame([{"w_unknown": 0.5, "stratum": "overall",
+                           "n_drugs": 1, "recall_before": 1.0,
+                           "recall_after": 1.0, "delta_recall": 0.0}])
+    sens = rb.sensitivity_table(
+        [{"drug": "d1", "coverage": 1.0, "drug_tier": "reachable",
+          "n_computed": 2,
+          "sensitivity": [_s(3.0, "reachable",
+                             {"reachable": 2, "partial": 0, "unreachable": 0}, 0),
+                          _s(9.0, "partial",
+                             {"reachable": 1, "partial": 1, "unreachable": 0}, 1)]}],
+        {"calib": ["d1"], "test": []})
+    res = {"schema": rb.BENCHMARK_SCHEMA, "split": {"calib": ["d1"], "test": []},
+           "target_filter_version": 8, "table": table,
+           "metformin_case": {"ok": False, "reason": "no_metformin_case"},
+           "sensitivity": sens, "cases": [], "grid": [0.5]}
+    paths = rb.save_results(res, str(tmp_path))
+    assert set(paths) == {"summary", "grid_table", "sensitivity_table"}
+    back = pd.read_csv(paths["sensitivity_table"])
+    assert list(back.columns) == list(rb.SENSITIVITY_TABLE_COLUMNS)
+    assert len(back) == 2 and set(back["drug"]) == {"d1"}
+    summary = json.loads(open(paths["summary"], encoding="utf-8").read())
+    assert "table" not in summary and "sensitivity" not in summary
+    assert summary["schema"] == rb.BENCHMARK_SCHEMA

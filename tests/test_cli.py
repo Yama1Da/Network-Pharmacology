@@ -471,7 +471,7 @@ def _tframe(genes, scores):
 
 
 def _fake_synergy_contract(a_genes, b_genes, d_genes=None, **kw):
-    return {"schema": "synergy.v1.2",
+    return {"schema": "synergy.v1.3",
             "pair": {"drug_a": kw.get("drug_a", ""), "drug_b": kw.get("drug_b", "")},
             "inputs": {"power_limited": False},
             "separation": {"s_ab": 0.0808,

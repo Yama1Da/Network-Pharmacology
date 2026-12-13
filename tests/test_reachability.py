@@ -646,3 +646,70 @@ def test_row_reason_distinguishes_exposure_from_activity(sandbox_norm):
     res2 = rch.compute_reachability(targets, "metformin")
     assert res2["exposure"]["n_cmax_obs"] >= 1
     assert (res2["targets"]["unknown_reason"] == "no_activity").all()
+
+
+# ---- §3.2 边界敏感性对照(2026-12-13,config.R_SENSITIVITY_BOUNDS 合入时落地,台账 B9) ----
+
+def test_reach_sensitivity_bounds_validation(monkeypatch):
+    """常量只校验结构(非空、有限正数、严格递增):坏值响亮报错,不静默兜底——
+    空表或乱序会让敏感性对照悄悄少跑一档。出厂值即方案 §3.2 的两档(75%/90%
+    占据);该常量不在设置面板白名单内,运行时值不受本机 ui_settings 影响。"""
+    assert rch.reach_sensitivity_bounds() == (3.0, 9.0)
+    monkeypatch.setattr(config, "R_SENSITIVITY_BOUNDS", (2.0, 5.0, 30.0))
+    assert rch.reach_sensitivity_bounds() == (2.0, 5.0, 30.0)
+    for bad in ((), (3.0, 3.0), (9.0, 3.0), (0.0, 3.0), (-3.0,),
+                (float("nan"),), (float("inf"),), 3.0, "ab"):
+        monkeypatch.setattr(config, "R_SENSITIVITY_BOUNDS", bad)
+        with pytest.raises(RuntimeError):
+            rch.reach_sensitivity_bounds()
+
+
+def test_boundary_sensitivity_reports_tier_shifts():
+    """R≥3 / R≥9 两档只动可达边界(0.1 ≤ R 仍为部分可达),R 值不重算;unknown
+    行不参与;变动靶点按 R 降序列出;传入明细不被修改。"""
+    targets = pd.DataFrame({
+        "gene": ["G1", "G2", "G3", "G4", "G5", "G6"],
+        "r_value": [15.0, 5.0, 2.0, 0.5, 0.01, None],
+        "tier": ["reachable", "reachable", "reachable", "partial",
+                 "unreachable", "unknown"],
+    })
+    before = targets.copy(deep=True)
+    out = rch.boundary_sensitivity({"targets": targets})
+    assert [o["reachable_min"] for o in out] == [3.0, 9.0]
+    assert [o["occupancy"] for o in out] == [pytest.approx(0.75), pytest.approx(0.90)]
+    by3, by9 = out
+    assert by3["tier_counts"] == {"reachable": 2, "partial": 2, "unreachable": 1}
+    assert by3["drug_tier"] == "reachable" and by3["n_changed"] == 1
+    assert by3["changed"] == [{"gene": "G3", "r_value": 2.0,
+                               "tier_main": "reachable", "tier_alt": "partial"}]
+    assert by9["tier_counts"] == {"reachable": 1, "partial": 3, "unreachable": 1}
+    assert [c["gene"] for c in by9["changed"]] == ["G2", "G3"]   # R 降序
+    assert by9["drug_tier"] == "reachable"
+    pd.testing.assert_frame_equal(targets, before)
+
+
+def test_boundary_sensitivity_can_demote_drug_tier():
+    """主定义下达标的药,边界收紧后可能整体降档——敏感性对照要回答的正是这个
+    (药级档仍按"任一靶点达档即取最高权档"重判)。"""
+    targets = pd.DataFrame({"gene": ["A", "B"], "r_value": [5.0, 0.3],
+                            "tier": ["reachable", "partial"]})
+    by3, by9 = rch.boundary_sensitivity({"targets": targets})
+    assert by3["drug_tier"] == "reachable"
+    assert by9["drug_tier"] == "partial"
+
+
+def test_boundary_sensitivity_end_to_end(sandbox_norm):
+    """真实 compute_reachability 产出的单药块可直接喂入(列名/NaN 行兼容):
+    雷米普利 ACE R≈25 两档都仍可达、零变动;全 unknown 的药(无暴露,R 为 NaN)
+    两档都算不出药级档(None);缺 targets 的空块同样不炸。"""
+    _build_all()
+    ace = pd.DataFrame({"approvedSymbol": ["ACE"], "assay_type": ["F"],
+                        "pchembl_value": [8.3]})  # ≈5 nM
+    out = rch.boundary_sensitivity(rch.compute_reachability(ace, "ramipril"))
+    assert [o["n_changed"] for o in out] == [0, 0]
+    assert {o["drug_tier"] for o in out} == {"reachable"}
+    genes = pd.DataFrame({"approvedSymbol": ["G1"]})
+    for block in (rch.compute_reachability(genes, "theophylline"), {}):
+        for row in rch.boundary_sensitivity(block):
+            assert row["drug_tier"] is None and row["changed"] == []
+            assert sum(row["tier_counts"].values()) == 0

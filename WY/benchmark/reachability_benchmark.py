@@ -21,6 +21,12 @@ merged 表全部基因,与生产 run_network_tests_task 的 drug_seeds 同源同
      分数碾压,把机制靶点挤出 Top-K)——网格必须证伪或收敛该工况,否则
      加权排序降级 demote-only。
 
+边界敏感性对照表(方案 §3.2;负责人 2026-12-13 定:只进标定输出,作为一张表):
+备选可达边界取 config.R_SENSITIVITY_BOUNDS(R≥3 / R≥9 两档),个案内重分箱复用
+reachability.boundary_sensitivity(R 值与边界无关,只重分箱不重算),sensitivity_table
+汇成"药 × 边界"一张表,落 sensitivity_table.csv。它只报告档位随边界的变动——
+不改主定义(R≥1)、不参与网格扫描与任何指标、不进网页产品。
+
 隔离纪律(§5.1/§5.2):标定集/测试集 = 精选药按**药物级** 70/30 切分
 (一切隔离以药物为单位,不以记录为单位);分层维度 = 治疗类别(CSV 无类别
 列时如实单层切分,不臆造);切分种子固定、清单进快照;网格扫描**只在标定
@@ -45,7 +51,9 @@ from sklearn.metrics import roc_auc_score
 
 logger = logging.getLogger(__name__)
 
-BENCHMARK_SCHEMA = "reachability_benchmark.v1"
+# v1→v2(2026-12-13):标定结果增 sensitivity 表(边界敏感性对照,落
+# sensitivity_table.csv);v1 的旧 summary.json 没有这一张,据此区分新旧标定产出。
+BENCHMARK_SCHEMA = "reachability_benchmark.v2"
 # §1.7 硬性项#1:网格在跑标定之前预登记(§5.2-1),跑完不得增删候选
 W_UNKNOWN_GRID = (0.3, 0.4, 0.5, 0.7, 1.0)
 W_UNKNOWN_DEMOTE_ONLY = 1.0
@@ -177,7 +185,9 @@ def drug_case(ctx, drug: str, curated: set, *,
     定点 vs 非定点的 R 区分度(AUROC+MWU)→ build_reach_compare 的
     等权/加权双排序底稿。非定点 = 同药其余有活性明细的靶点(陷阱#1)。
     RWR 基线种子 = merged 全部基因(大写去重),与生产 drug_seeds 同源;
-    生产侧多传的 annotate(疾病基因标注)只附加非种子行标注,不改种子得分。"""
+    生产侧多传的 annotate(疾病基因标注)只附加非种子行标注,不改种子得分。
+    另带 drug_tier(主定义药级档)与 sensitivity(各备选可达边界下的重分箱,
+    方案 §3.2 边界敏感性对照;个案内一次算好,供 sensitivity_table 汇总)。"""
     from WY.core import reachability as rch
     from WY.core.network_algorithms import run_rwr_cached
     from WY.core.reach_compare import build_reach_compare
@@ -204,7 +214,8 @@ def drug_case(ctx, drug: str, curated: set, *,
             "seed_scores": baseline_seed_scores, "compare": comp,
             "coverage": float(coverage), "metrics": metrics,
             "n_targets": int(res["n_targets"]),
-            "n_computed": int(res["n_computed"])}
+            "n_computed": int(res["n_computed"]),
+            "drug_tier": res["tier"], "sensitivity": rch.boundary_sensitivity(res)}
 
 
 def _recall_from_compare(comp: dict, curated: set, k: int,
@@ -308,6 +319,55 @@ def metformin_case(cases: list[dict], curated_map: dict, *,
                                     "交负责人签字定案(§1.7 硬性项#3)")}
 
 
+SENSITIVITY_TABLE_COLUMNS = (
+    "drug", "group", "coverage", "tier_main", "reachable_min", "occupancy",
+    "drug_tier", "tier_changed", "n_reachable", "n_partial", "n_unreachable",
+    "n_computed", "n_changed", "changed_frac")
+
+
+def sensitivity_table(cases: list[dict], split: dict | None = None) -> pd.DataFrame:
+    """边界敏感性对照表(方案 §3.2;负责人 2026-12-13 定:只进标定输出,一张表)。
+    行 = 药 × 备选可达边界(config.R_SENSITIVITY_BOUNDS),数据取个案内算好的
+    sensitivity(reachability.boundary_sensitivity,R 值不重算):
+      drug / group(标定组|测试组,按切分清单标注)/ coverage(判档覆盖率)/
+      tier_main(主定义 R≥1 的药级档)/ reachable_min / occupancy(= b/(1+b))/
+      drug_tier(该边界下的药级档:任一靶点达档即最高权档)/ tier_changed(药级档
+      是否与主定义不同)/ n_reachable / n_partial / n_unreachable(该边界下的
+      靶点计数)/ n_computed(判档靶点数,各边界相同)/ n_changed(档位变动的
+      靶点数)/ changed_frac(= n_changed / n_computed)。
+    全 unknown 的药(无判档靶点):drug_tier 与 tier_changed 为空、各计数为 0,
+    如实留行不删。个案例外缺 sensitivity/drug_tier 键时该药不出行(不臆造)。"""
+    group_of = {}
+    for name in ("calib", "test"):
+        for d in (split or {}).get(name, []):
+            group_of[d] = name
+    rows = []
+    for c in cases:
+        n_computed = int(c.get("n_computed") or 0)
+        for s in c.get("sensitivity") or []:
+            counts = s["tier_counts"]
+            n_changed = int(s["n_changed"])
+            drug_tier = s.get("drug_tier")
+            tier_main = c.get("drug_tier")
+            rows.append({
+                "drug": c["drug"], "group": group_of.get(c["drug"], ""),
+                "coverage": float(c.get("coverage") or 0.0),
+                "tier_main": tier_main,
+                "reachable_min": float(s["reachable_min"]),
+                "occupancy": float(s["occupancy"]),
+                "drug_tier": drug_tier,
+                "tier_changed": (None if drug_tier is None or tier_main is None
+                                 else drug_tier != tier_main),
+                "n_reachable": int(counts["reachable"]),
+                "n_partial": int(counts["partial"]),
+                "n_unreachable": int(counts["unreachable"]),
+                "n_computed": n_computed,
+                "n_changed": n_changed,
+                "changed_frac": (float(n_changed) / n_computed) if n_computed else None,
+            })
+    return pd.DataFrame(rows, columns=list(SENSITIVITY_TABLE_COLUMNS))
+
+
 # ---- 编排(§5.2 隔离:网格只在标定药组;测试集走显式正式版旗标) ----
 
 def assert_calibration_isolation(case_drugs, test_drugs) -> None:
@@ -323,7 +383,7 @@ def run_calibration(ctx, curated_csv: str, *, k: int = 100,
                     grid=tuple(W_UNKNOWN_GRID)) -> dict:
     """标定编排:1.10 CSV → 药物级切分 → 个案(标定组;测试组仅在
     include_test=True 的正式版跑,§5.2-4 一次性)→ 网格扫描 + metformin
-    工况 → experiments.log 追加(§5.3)。"""
+    工况 + 边界敏感性对照表 → experiments.log 追加(§5.3)。"""
     curated_map = load_curated_csv(curated_csv)
     split = split_drugs(sorted(curated_map), test_frac=test_frac, seed=seed)
     want = (split["calib"] + split["test"]) if include_test else split["calib"]
@@ -353,6 +413,8 @@ def run_calibration(ctx, curated_csv: str, *, k: int = 100,
     return {"schema": BENCHMARK_SCHEMA, "split": split,
             "target_filter_version": int(config.TARGET_FILTER_VERSION),
             "table": table, "metformin_case": mf,
+            # 边界敏感性对照(方案 §3.2):只报告,不参与网格与任何指标
+            "sensitivity": sensitivity_table(cases, split),
             "cases": [{"drug": c["drug"], "coverage": c["coverage"],
                        "metrics": c["metrics"]} for c in cases],
             "grid": list(grid)}
@@ -383,6 +445,8 @@ def _git_short() -> str:
 
 
 def save_results(res: dict, out_dir: str) -> dict:
+    """标定产出落盘:summary.json(非表字段;两张表另存 CSV)+ grid_table.csv
+    (w_unknown 网格)+ sensitivity_table.csv(边界敏感性对照,v2 增)。"""
     from WY.core.caching import save_csv_cache, save_json_file
 
     os.makedirs(out_dir, exist_ok=True)
@@ -390,8 +454,12 @@ def save_results(res: dict, out_dir: str) -> dict:
     save_json_file(os.path.join(out_dir, "summary.json"), summary, indent=1)
     save_csv_cache(res["table"], os.path.join(out_dir, "grid_table.csv"),
                    skip_empty=False)
+    save_csv_cache(res["sensitivity"],
+                   os.path.join(out_dir, "sensitivity_table.csv"),
+                   skip_empty=False)
     return {"summary": os.path.join(out_dir, "summary.json"),
-            "grid_table": os.path.join(out_dir, "grid_table.csv")}
+            "grid_table": os.path.join(out_dir, "grid_table.csv"),
+            "sensitivity_table": os.path.join(out_dir, "sensitivity_table.csv")}
 
 
 def main(argv=None) -> int:

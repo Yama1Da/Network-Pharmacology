@@ -1,4 +1,4 @@
-/** 分离度协同预测(二期,契约 synergy.v1.1):契约类型与端点,
+/** 分离度协同预测(二期,契约 synergy.v1.3):契约类型与端点,
  * 字段与 core.synergy 一一对应。 */
 
 import { json, post } from './http'
@@ -20,6 +20,8 @@ export interface SynergyProx {
 
 export interface SynergyContract {
   schema: string
+  /** 算法版本戳(config.SYNERGY_BENCH_VERSION;v1.3 增字段),旧 v1.2 归档无此字段 */
+  synergy_bench_version?: number
   pair: { drug_a: string; drug_b: string }
   disease: { name: string; n_targets: number; source: string } | null
   inputs: {

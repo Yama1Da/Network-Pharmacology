@@ -1,4 +1,4 @@
-"""分离度协同预测数学核心(二期方案 §2.1;契约 synergy.v1.2,2026-11-25 升版)。
+"""分离度协同预测数学核心(二期方案 §2.1;契约 synergy.v1.3,2026-12-13 升版)。
 
 分工红线(文件清单 §1.3):本文件只做数学核心——s_AB 分离度、s_AB 度匹配
 零分布、E3 预检、z_A/z_B/z_AB 对一期邻近度检验的编排复用;E1 分层排序、
@@ -52,7 +52,13 @@ logger = logging.getLogger(__name__)
 # E1 产出可填,二期结束仍无消费方即删(2026-11-25 定)。reachability=null
 # 的两种语义:调用方未传靶点 df(未挂载)或归一化缓存未就绪(mount 时有
 # warning 日志可辨)——两种都不伪造数据。
-SYNERGY_SCHEMA = "synergy.v1.2"
+# v1.2→v1.3(2026-12-13,负责人定:按冻结纪律升版):顶层增 synergy_bench_version
+# (config.SYNERGY_BENCH_VERSION 供给,初值 1),补齐方案 §5 参数快照三件——另两件
+# 是 inputs.interactome.string_version 与 reachability 单药块的 pk_norm_version。
+# 纯增字段:既有键的名称/类型/语义一字未动;读取侧不校验 schema 串,旧 v1.2
+# 归档照常读回,只是缺这一个键。协同预测无结果缓存,本戳只做存档溯源,不触发
+# 任何失效。纪要见清单 §1.3。
+SYNERGY_SCHEMA = "synergy.v1.3"
 
 
 class SynergyPrecheckError(RuntimeError):
@@ -125,9 +131,11 @@ def _analyze_pair_from_context(
     top_n: int | None = None, sort_rule: str | None = None,
     proximity_n_perm: int | None = None, progress=None,
 ) -> dict:
-    """契约 synergy.v1.2 组装(纯计算,LCC 上下文注入,便于小图自检——一期同模式)。
+    """契约 synergy.v1.3 组装(纯计算,LCC 上下文注入,便于小图自检——一期同模式)。
     d_genes 为空/None 时疾病为 None,z_* 三字段全 None(ML/CLI 批量可无疾病)。"""
     import numpy as np
+
+    from WY import config
 
     nodes, idx, Mt, degree_map = ctx
     a_norm = normalize_genes(a_genes)
@@ -202,6 +210,10 @@ def _analyze_pair_from_context(
 
     return {
         "schema": SYNERGY_SCHEMA,
+        # 算法版本戳(v1.3 增字段,见上方版本史):公式/阈值/排序规则改动须递增
+        # config.SYNERGY_BENCH_VERSION(清单 §5.3-1),存档据此区分新旧算法;协同
+        # 预测无结果缓存,本戳不参与任何失效判定
+        "synergy_bench_version": int(config.SYNERGY_BENCH_VERSION),
         "pair": {"drug_a": drug_a, "drug_b": drug_b},
         "disease": ({"name": disease_name, "n_targets": len(d_norm),
                      "source": disease_source} if d_norm else None),

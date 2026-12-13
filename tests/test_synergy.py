@@ -12,8 +12,9 @@ import pytest
 from WY.core import synergy
 from WY.core.synergy import SynergyPrecheckError, _analyze_pair_from_context
 
-CONTRACT_KEYS = {"schema", "pair", "disease", "inputs", "separation", "proximity",
-                 "geometry_label", "label_basis", "ranks", "reachability", "meta"}
+CONTRACT_KEYS = {"schema", "synergy_bench_version", "pair", "disease", "inputs",
+                 "separation", "proximity", "geometry_label", "label_basis",
+                 "ranks", "reachability", "meta"}
 
 
 def _ctx_from_graph(G) -> tuple:
@@ -173,7 +174,12 @@ def test_contract_conformance_and_determinism():
     b = [f"N{i}" for i in (1, 3, 5, 7, 9)]
     r = _run(G, a, b)
     assert set(r) == CONTRACT_KEYS
-    assert r["schema"] == "synergy.v1.2"
+    assert r["schema"] == "synergy.v1.3"
+    # v1.3(2026-12-13,负责人定:顶层加字段按冻结纪律升版):版本戳随每次运行进
+    # result.json,存档据此区分新旧算法;值出自 config,不写死在核心
+    from WY import config
+
+    assert r["synergy_bench_version"] == config.SYNERGY_BENCH_VERSION >= 1
     assert set(r["separation"]) == {"s_ab", "d_aa", "d_bb", "d_ab", "null"}
     assert set(r["separation"]["null"]) == {"mean", "sd", "z", "p_lower", "n_perm"}
     assert set(r["meta"]) == {"computed_at", "engine", "run"}
@@ -216,6 +222,18 @@ def test_run_params_and_progress_wiring(monkeypatch):
     assert seen["n_perm"] == 37
     assert fr and fr[0] >= 0.1 and fr[-1] <= 0.95
     assert all(x <= y for x, y in zip(fr, fr[1:]))
+
+
+def test_bench_version_stamp_follows_config(monkeypatch):
+    """synergy_bench_version 随 config.SYNERGY_BENCH_VERSION 走(清单 §5.3-1:
+    公式/阈值/排序规则一改就 +1)——戳取自常量,不写死在数学核心里。"""
+    from WY import config
+
+    monkeypatch.setattr(config, "SYNERGY_BENCH_VERSION", 99)
+    G = _named(nx.cycle_graph(12))
+    a = [f"N{i}" for i in (0, 2, 4, 6, 8)]
+    b = [f"N{i}" for i in (1, 3, 5, 7, 9)]
+    assert _run(G, a, b)["synergy_bench_version"] == 99
 
 
 def test_separation_symmetry_and_self_zero():
@@ -409,3 +427,23 @@ def test_archive_run_splits_detail_csvs(monkeypatch, tmp_path):
     assert list(df["gene"]) == ["G1", "G2"]
     assert not (out / "reachability_DrugB.csv").exists()
     json.dumps(contract)   # 剥离后契约可全量序列化(API 轮询回放路径)
+
+
+def test_archive_v12_without_bench_version_still_listed(monkeypatch, tmp_path):
+    """v1.3 升版不破坏旧档(2026-12-13):v1.2 归档没有 synergy_bench_version
+    字段。结果管理页的清单与详情读取都不校验 schema 串,旧档照常列出、读回。"""
+    import json
+
+    monkeypatch.setattr(synergy, "results_root", lambda: str(tmp_path))
+    old_dir = tmp_path / "synergy_OldA_x_OldB_20261125_120000"
+    old_dir.mkdir()
+    old = {"schema": "synergy.v1.2", "pair": {"drug_a": "OldA", "drug_b": "OldB"},
+           "disease": None, "geometry_label": "overlap",
+           "separation": {"s_ab": -0.2}, "inputs": {"power_limited": False},
+           "meta": {"computed_at": "2026-11-25T12:00:00+00:00"}}
+    (old_dir / "result.json").write_text(json.dumps(old), encoding="utf-8")
+    rows = synergy.list_results()
+    assert len(rows) == 1 and rows[0]["ok"] is True
+    assert rows[0]["drug_a"] == "OldA" and rows[0]["reason"] is None
+    read_back = synergy.read_run(old_dir.name)
+    assert read_back == old and "synergy_bench_version" not in read_back

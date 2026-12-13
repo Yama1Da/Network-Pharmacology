@@ -822,8 +822,10 @@ def r_value(cmax_total_M, fub, activity_M) -> float | None:
 
 def _tier(r: float, *, reachable_min=None, partial_min=None) -> str:
     """三档分箱(§12.2-B2 定稿:主定义不加安全系数 k;R=1⇔50% 占据,
-    R=3⇔75%,R=9⇔90%)。显式传参供 §3.2 边界敏感性对照(R≥3/≥10 两档
-    另跑报告排序位移),不传则读 config,未合入按定稿值兜底+告警。"""
+    R=3⇔75%,R=9⇔90%)。显式传参供 §3.2 边界敏感性对照(R≥3/≥9 两档,备选边界
+    取 config.R_SENSITIVITY_BOUNDS,入口 boundary_sensitivity;2026-12-13 勘误:
+    原写"≥10"是旧"经验倍数"措辞,方案 2026-11-04 已改占据语义),不传则读
+    config,未合入按定稿值兜底+告警。"""
     rmin = (float(reachable_min) if reachable_min is not None
             else _plan_or_config("R_REACHABLE_MIN", 1.0, "R 分档阈值"))
     pmin = (float(partial_min) if partial_min is not None
@@ -1157,6 +1159,70 @@ def reach_weight(tier: str, weights: dict | None = None) -> float:
     if missing:
         raise RuntimeError(f"权重表缺分档键: {missing}(契约 {REACHABILITY_SCHEMA})")
     return float(w[tier])
+
+
+def reach_sensitivity_bounds() -> tuple[float, ...]:
+    """边界敏感性对照的备选可达边界(§3.2:R≥3 / R≥9 两档;config.
+    R_SENSITIVITY_BOUNDS 供给,2026-12-13 合入)。只校验结构——非空、有限正数、
+    严格递增——数值即方案定稿值,改值先改方案(§5.2 标定纪律);坏值显式报错,
+    不静默兜底(空表或乱序会让敏感性对照悄悄少跑一档)。"""
+    import math
+
+    from WY import config
+
+    try:
+        bounds = tuple(float(b) for b in config.R_SENSITIVITY_BOUNDS)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"config.R_SENSITIVITY_BOUNDS 须为数值序列: "
+                           f"{config.R_SENSITIVITY_BOUNDS!r}(方案 §3.2)") from exc
+    if not bounds:
+        raise RuntimeError("config.R_SENSITIVITY_BOUNDS 为空,边界敏感性对照无从另跑")
+    bad = [b for b in bounds if not (math.isfinite(b) and b > 0)]
+    if bad:
+        raise RuntimeError(f"config.R_SENSITIVITY_BOUNDS 含非正/非有限值: {bad}")
+    if any(b <= a for a, b in zip(bounds, bounds[1:])):
+        raise RuntimeError(f"config.R_SENSITIVITY_BOUNDS 须严格递增: {bounds}")
+    return bounds
+
+
+def boundary_sensitivity(reach_result: dict) -> list[dict]:
+    """§3.2 边界敏感性对照:对 compute_reachability 的单药块(主定义、默认阈值
+    下产出),按 reach_sensitivity_bounds 的各备选可达边界重新分箱,报告档位
+    位移(2026-12-13 落地;此前只有显式传参入口、无调用方)。R 值与边界无关
+    ——只重分箱不重算;unknown 行(无 R)不参与;不改传入的单药块。
+    每档一行:reachable_min / occupancy(= b/(1+b),Hill–Langmuir 占据比例)/
+    tier_counts(三档计数)/ drug_tier(任一靶点达档即取最高权档,与主定义同
+    规则)/ n_changed / changed(档位变动的靶点行:gene/r_value/tier_main/
+    tier_alt,R 降序、同值按基因名)。排序位移(§3.2"报告排序位移")由调用方把
+    变动靶点的新档位交给 reach_compare.build_reach_compare 重排后比对——
+    本函数不重算网络得分。"""
+    w = reach_weights()
+    detail = (reach_result or {}).get("targets")
+    computed = ([] if detail is None or "r_value" not in detail.columns
+                else detail[detail["r_value"].notna()].to_dict("records"))
+    out = []
+    for b in reach_sensitivity_bounds():
+        counts = dict.fromkeys(("reachable", "partial", "unreachable"), 0)
+        changed = []
+        for r in computed:
+            alt = _tier(float(r["r_value"]), reachable_min=b)
+            counts[alt] += 1
+            if alt != r["tier"]:
+                changed.append({"gene": str(r["gene"]),
+                                "r_value": float(r["r_value"]),
+                                "tier_main": r["tier"], "tier_alt": alt})
+        # 输出序不依赖传入明细的行序(可复现红线 §1.2-8)
+        changed.sort(key=lambda c: (-c["r_value"], c["gene"]))
+        out.append({
+            "reachable_min": b,
+            "occupancy": b / (1.0 + b),
+            "tier_counts": counts,
+            "drug_tier": max((t for t, n in counts.items() if n),
+                             key=lambda t: w[t], default=None),
+            "n_changed": len(changed),
+            "changed": changed,
+        })
+    return out
 
 
 def exposure_penalty(w_a: float, w_b: float) -> float:
