@@ -113,16 +113,19 @@ python cli.py batch --pairs pairs.csv --out results --resume   # 断点续跑
 #### 3.8 `modules` — 疾病模块三方法一致性
 
 ```bash
-python cli.py modules --genes disease_targets.csv                     # 默认 N=100,跑置换检验
-python cli.py modules --genes disease_targets.csv --top-n 20 --n-perms 10   # 小参数试跑
+python cli.py modules --genes disease_targets.csv                     # 默认 K=100,跑置换检验
+python cli.py modules --genes disease_targets.csv --add 20 --n-perms 10   # 小参数试跑
 python cli.py modules --genes disease_targets.csv --n-perms 0        # 跳过显著性
 ```
-参数:`--top-n` 每方法扩张规模 N(默认 100,三方法共用);`--k` 一致性阈值
+参数:`--add` 每个方法新增的基因数 K(默认 100,三方法共用;模块规模 = 落在
+互作组内的种子数 + K,与种子数无关);`--k` 一致性阈值
 (默认 2:被 ≥2 种方法捞入才算一致);`--n-perms` 置换轮数(默认 200;
 **DIAMOnD 零分布真实图分钟级起,先小轮数试跑**)。
+2026-12-13 起规模口径由 `--top-n`(模块总规模 N)改为 `--add`(新增数 K):N 口径下
+靶点数 ≥ N 的疾病三方法零扩张。`--top-n` 已移除,传入会报 unrecognized arguments。
 产物:`consensus.csv`(三方法秩 + Borda 共识分 + consistent 标记)/
 `modules.csv`(三方法成员长表)/ `significance.csv`(各方法置换 p 值)/
-`summary.json`(参数快照;LCC 外种子进 `seeds_out_of_lcc` 不静默丢)。
+`summary.json`(参数快照 `k_add`;LCC 外种子进 `seeds_out_of_lcc` 不静默丢)。
 
 #### 3.9 `synergy` — 网络分离度协同预测
 

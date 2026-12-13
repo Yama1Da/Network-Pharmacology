@@ -124,17 +124,21 @@ any failure → exit code 1.
 #### 3.8 `modules` — disease-module three-method consensus 
 
 ```bash
-python cli.py modules --genes disease_targets.csv                     # defaults N=100, with significance
-python cli.py modules --genes disease_targets.csv --top-n 20 --n-perms 10   # small trial run
+python cli.py modules --genes disease_targets.csv                     # defaults K=100, with significance
+python cli.py modules --genes disease_targets.csv --add 20 --n-perms 10   # small trial run
 python cli.py modules --genes disease_targets.csv --n-perms 0        # skip significance
 ```
-Parameters: `--top-n` expansion size N per method (default 100, shared by all
-three); `--k` consistency threshold (default 2: recalled by ≥2 methods);
+Parameters: `--add` number of genes each method adds, K (default 100, shared by
+all three; module size = seeds inside the interactome + K, independent of the
+seed count); `--k` consistency threshold (default 2: recalled by ≥2 methods);
 `--n-perms` permutation rounds (default 200; **the DIAMOnD null is minutes-scale
 on real graphs — try small round counts first**).
+Since 2026-12-13 the size parameter is `--add` (genes added, K) instead of
+`--top-n` (total module size N): under N, diseases with ≥ N targets got no
+expansion at all. `--top-n` is removed; passing it fails with unrecognized arguments.
 Outputs: `consensus.csv` (per-method ranks + Borda consensus + consistent flag) /
 `modules.csv` (long-format members) / `significance.csv` (per-method permutation
-p) / `summary.json` (parameter snapshot; seeds outside the LCC are recorded in
+p) / `summary.json` (parameter snapshot `k_add`; seeds outside the LCC are recorded in
 `seeds_out_of_lcc`, never silently dropped).
 
 #### 3.9 `synergy` — network-separation synergy prediction 
