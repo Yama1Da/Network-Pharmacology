@@ -16,10 +16,10 @@
    ```
 2. **Background interactome** (required by proximity / rwr / modules / synergy):
    click "Build" on the web Data page, or run `WY/tools/build_interactome.py`.
-   Without it these commands warn and exit — they never trigger large downloads.
+   Without it these commands warn and skip — they never trigger large downloads.
 3. **DisGeNET API key** (optional): without it the disease target list loses one
    source; everything else works.
-4. Disease names must be **in English** (e.g. `Type 2 diabetes mellitus`).
+4. Drug and disease names must be **in English** (e.g. `Type 2 diabetes mellitus`); names containing spaces must be quoted as a whole (e.g. `--disease "colorectal cancer"`), otherwise the shell splits them into separate arguments.
 
 ### 1. Command overview
 
@@ -46,52 +46,44 @@ are much faster.
 - **Exit codes**: 0 = all succeeded; 1 = any failure (reason printed, results
   are never silently incomplete).
 - **Gene lists, three forms** (`--genes`/`--seeds` interchangeable):
-  ① `.txt` one gene per line (`#` comments allowed); ② `.csv` (auto-detects the
-  `gene`/`approvedSymbol` column); ③ comma-separated string, e.g. `"TP53,EGFR"`.
-  `targets`/`proximity`/`analyze`/`batch` take drug/disease names; the two
-  command groups chain through output files.
+  ① `.txt` one gene per line (`#` comments allowed).
+  ② `.csv` (auto-detects the `gene`/`approvedSymbol` column).
+  ③ comma-separated string, e.g. `"TP53,EGFR"`.
+  Note: `targets`/`proximity`/`analyze`/`batch`/`synergy` take drug/disease names only; the two command groups chain through output files.
 - **Same origin as the web UI**: identical caches and Settings thresholds.
-- **Batch discipline**: run sequentially; do not run multiple batch processes
-  concurrently (cache write contention).
+- **Batch discipline**: run sequentially; do not run multiple batch processes concurrently.
 
 ### 3. Command reference
 
 #### 3.1 `targets` — four-source target profiles
 
 ```bash
-python cli.py targets --drug aspirin --disease "colorectal cancer"
-python cli.py targets --drug aspirin                # drug side only
+python cli.py targets --drug <drug> --disease <disease>
+python cli.py targets --drug <drug>                # drug side only
 ```
-Outputs: `<drug>_targets.csv` / `<disease>_targets.csv` /
-`<drug>_<disease>_common_targets.csv`.
-Notes: empty DisGeNET results — check the key in `WY/API.env` first; a failed
-source is treated as empty with a warning and the **exit code is 1** (the
-profile is incomplete for literature cross-checks).
+Outputs: `<drug>_targets.csv` / `<disease>_targets.csv` / `<drug>_<disease>_common_targets.csv`.
+Notes: empty DisGeNET results — check the key in `WY/API.env` first. Any failed source (treated as empty with a warning), a requested side with no targets, or a file that could not be written — all set exit code 1 (the profile is incomplete for literature cross-checks).
 
 #### 3.2 `ppi` — STRING network and core targets
 
 ```bash
 python cli.py ppi --genes common_targets.csv
 ```
-Outputs: edge list / metrics table (degree, betweenness, …) / MCC core-target
-table. Gene counts above the STRING limit are truncated with a warning; shares
-the edge cache with the web "manual genes" mode.
+Outputs: edge list / metrics table / MCC core-target table. Gene counts above the STRING limit are truncated with a warning; shares the edge cache with the web "manual genes" mode.
 
 #### 3.3 `enrich` — GO/KEGG enrichment
 
 ```bash
 python cli.py enrich --genes common_targets.csv --pvalue 0.05 --sources GO:BP,KEGG
 ```
-Outputs: enrichment long-table CSV. g:Profiler failures trip a circuit breaker
-that switches to Enrichr; if both are down the page reports the retry countdown.
+Outputs: enrichment long-table CSV. g:Profiler failures trip a circuit breaker that switches to Enrichr; if both are down it reports the "auto-retry in ~X minutes" countdown.
 
 #### 3.4 `proximity` — proximity Z-score
 
 ```bash
-python cli.py proximity --drug aspirin --disease "colorectal cancer"
+python cli.py proximity --drug <drug> --disease <disease>
 ```
-Outputs: `proximity.json` (Z-score, empirical p, degree-matched null parameters).
-Exits 1 with a warning when the interactome is missing.
+Outputs: `proximity.json` (Z-score, empirical p, degree-matched null parameters). Exits 1 with a warning when the interactome is missing.
 
 #### 3.5 `rwr` — RWR whole-network ranking
 
@@ -104,11 +96,9 @@ Outputs: `rwr.csv` (gene, score, is_seed; descending score = priority).
 #### 3.6 `analyze` — full pipeline for one pair
 
 ```bash
-python cli.py analyze --drug aspirin --disease "colorectal cancer"
+python cli.py analyze --drug <drug> --disease <disease>
 ```
-Outputs: a result subdirectory + `summary.json` (**parameter snapshot + per-step
-status/timing**, fully traceable). One failed step does not block the rest;
-failed steps are listed at the end.
+Outputs: a result subdirectory + `summary.json` (**parameter snapshot + per-step status/timing**, fully traceable). One failed step does not block the rest; failed steps are listed at the end.
 
 #### 3.7 `batch` — batch pipeline
 
@@ -116,32 +106,25 @@ failed steps are listed at the end.
 python cli.py batch --pairs pairs.csv --out results
 python cli.py batch --pairs pairs.csv --out results --resume   # resume
 ```
-`pairs.csv` needs `drug` and `disease` columns (one pair per row). Outputs: one
-subdirectory per pair + `batch_summary.csv` (status/duration/failure reason,
-one row per pair). `--resume` skips succeeded pairs and retries failed ones;
-any failure → exit code 1.
+`pairs.csv` needs `drug` and `disease` columns (one pair per row).
+Outputs: one subdirectory per pair + `batch_summary.csv` (status/duration/failure reason, one row per pair).
+`--resume` skips succeeded pairs and retries failed ones; any failure → exit code 1.
 
-#### 3.8 `modules` — disease-module three-method consensus 
+#### 3.8 `modules` — disease-module three-method consensus
 
 ```bash
 python cli.py modules --genes disease_targets.csv                     # defaults K=100, with significance
 python cli.py modules --genes disease_targets.csv --add 20 --n-perms 10   # small trial run
 python cli.py modules --genes disease_targets.csv --n-perms 0        # skip significance
 ```
-Parameters: `--add` number of genes each method adds, K (default 100, shared by
-all three; module size = seeds inside the interactome + K, independent of the
-seed count); `--k` consistency threshold (default 2: recalled by ≥2 methods);
-`--n-perms` permutation rounds (default 200; **the DIAMOnD null is minutes-scale
-on real graphs — try small round counts first**).
-Since 2026-12-13 the size parameter is `--add` (genes added, K) instead of
-`--top-n` (total module size N): under N, diseases with ≥ N targets got no
-expansion at all. `--top-n` is removed; passing it fails with unrecognized arguments.
-Outputs: `consensus.csv` (per-method ranks + Borda consensus + consistent flag) /
-`modules.csv` (long-format members) / `significance.csv` (per-method permutation
-p) / `summary.json` (parameter snapshot `k_add`; seeds outside the LCC are recorded in
-`seeds_out_of_lcc`, never silently dropped).
+Parameters:
+- `--add`: number of genes each method adds, K — default 100, shared by all three; module size = seeds inside the interactome + K, independent of the seed count.
+- `--k`: consistency threshold — default 2, i.e. a gene recalled by ≥2 methods counts as consistent.
+- `--n-perms`: permutation rounds — default 200, 0 = skip significance (**the DIAMOnD null is minutes-scale on real graphs — try small round counts first**).
 
-#### 3.9 `synergy` — network-separation synergy prediction 
+Outputs: `consensus.csv` (per-method ranks + Borda consensus + consistent flag) / `modules.csv` (long-format members) / `significance.csv` (per-method permutation p) / `summary.json` (parameter snapshot `k_add`; seeds outside the LCC are recorded in `seeds_out_of_lcc`, never silently dropped).
+
+#### 3.9 `synergy` — network-separation synergy prediction
 
 ```bash
 # single pair
@@ -152,15 +135,15 @@ python cli.py synergy --a Paeonol --b Luteolin
 python cli.py synergy --input pairs.csv --out results
 python cli.py synergy --input pairs.csv --b melatonin --top-n 50 --n-perm 200
 ```
-Behaviour: each pair archives a contract JSON into the shared `synergy-results/`
-store (visible on the web results page); batches additionally produce
-`synergy_batch_summary.csv` (**including the five E6 reachability columns**:
-r_tier_a / r_tier_b / r_high_conf / r_sort_key / r_sort_key_note — sort in
-Excel by r_sort_key descending for the E6 global ranking). `--top-n` target
-slice (0 = full sets, default 100); `--n-perm` permutation rounds (≥10,
-default 200). Per-target detail CSVs live in each run directory
-(`reachability_<drug>.csv`). The CLI plots nothing; underpowered pairs carry a
-`power_limited` flag.
+Parameters:
+- `--top-n`: per-drug target slice size, 0 = full sets, default 100 (same as the web default).
+- `--n-perm`: permutation rounds, ≥10, default 200 (spelling resembles 3.8 `modules`' `--n-perms`, but they are unrelated).
+
+Behaviour:
+- Each pair archives a contract JSON into the shared `synergy-results/` store (visible on the web results page).
+- Batches additionally produce `synergy_batch_summary.csv` (**including the five E6 reachability columns**: r_tier_a / r_tier_b / r_high_conf / r_sort_key / r_sort_key_note — sort in Excel by r_sort_key descending for the E6 global ranking).
+- Per-target detail CSVs live in each run directory (`reachability_<drug>.csv`).
+- The CLI plots nothing; underpowered pairs carry a `power_limited` flag.
 
 #### 3.10 `serve` — launch the web server
 
@@ -180,15 +163,17 @@ python cli.py analyze --drug aspirin --disease "colorectal cancer"
 **Tutorial B: batch screening with resume**
 ```bash
 # 1) prepare pairs.csv (columns: drug, disease)
+# 2) run the batch (add --resume to continue after an interruption)
 python cli.py batch --pairs pairs.csv --out results --resume
-# 2) inspect failed rows in batch_summary.csv
+# 3) inspect failed rows in batch_summary.csv
 ```
 
 **Tutorial C: synergy batch + reachability ranking**
 ```bash
-# 1) prepare pairs.csv (columns: drug_a, drug_b, disease; disease may be empty)
+# 1) prepare pairs.csv (columns: drug_a, drug_b, disease; disease may be left empty = no disease anchor)
+# 2) run the batch
 python cli.py synergy --input pairs.csv --out results
-# 2) open synergy_batch_summary.csv, sort by r_sort_key descending = E6 ranking
+# 3) open synergy_batch_summary.csv, sort by r_sort_key descending = the E6 global ranking
 #    (r_high_conf=True rows = both drugs evidence-backed, highest trust)
 ```
 
@@ -210,5 +195,4 @@ python cli.py synergy --input pairs.csv --out results
 cd WY && pip install -e ..    # -e is required: caches/logs resolve relative to WY/
 npap --help                   # usable anywhere inside the activated env
 ```
-Set `CLI_RESULTS_DIR` once in `API.env`, otherwise results land in `./results`
-of the current directory when `--out` is omitted.
+Set `CLI_RESULTS_DIR` once in `API.env`, otherwise results land in `./results` of the current directory when `--out` is omitted.
