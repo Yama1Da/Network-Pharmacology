@@ -11,6 +11,7 @@ import requests
 
 from WY import config
 from WY.core import interactome as itx
+from conftest import _skip_unless_interactome_built
 
 
 def test_interactome_info_cols():
@@ -200,8 +201,7 @@ def test_interactome_load_or_skip():
 
     默认跳过(conftest 沙箱把缓存目录指到空临时目录);设
     NPAP_TEST_REAL_INTERACTOME=1 且本机已构建互作组时才真正运行。"""
-    if not itx.is_built("Human"):
-        pytest.skip("Human 背景互作组不可用(默认沙箱屏蔽;需 NPAP_TEST_REAL_INTERACTOME=1 且本机已构建)")
+    _skip_unless_interactome_built()
     graph = itx.load_interactome("Human")
     assert graph.number_of_nodes() >= 10000, f"human interactome too small: {graph.number_of_nodes()}"
 
@@ -213,8 +213,7 @@ def test_interactome_staleness():
 
     默认跳过(同 load_or_skip 的沙箱机制);NPAP_TEST_REAL_INTERACTOME=1
     且本机已构建互作组时才真正运行。"""
-    if not itx.is_built("Human"):
-        pytest.skip("Human 背景互作组不可用(默认沙箱屏蔽;需 NPAP_TEST_REAL_INTERACTOME=1 且本机已构建)")
+    _skip_unless_interactome_built()
     age = itx.interactome_age_days("Human")
     assert isinstance(age, int) and age >= 0, age
     # 判断规则:age 严格大于 days 才算过期
