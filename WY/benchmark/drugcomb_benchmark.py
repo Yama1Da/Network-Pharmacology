@@ -42,6 +42,11 @@ DEFAULT_COLUMN_MAP = {
 }
 
 _vote_re = re.compile(r"[\s\-_]+")
+# 细胞系与药名分用两个正则:细胞系名除连字符/空格外还有点号与冒号变体
+# (DrugComb 侧 "HEL 92.1.7"/"NIH:OVCAR-3" vs DepMap Model.csv stripped 名
+# "HEL9217"/"NIHOVCAR3"——2026-12-13 G1 预检实测漏配后修订;全字符集剥离
+# 在 Model.csv 2554 名上零碰撞),药名保留 _vote_re 旧口径不动
+_cell_re = re.compile(r"[^A-Za-z0-9]+")
 
 
 def normalize_drug_name(name) -> str:
@@ -52,9 +57,11 @@ def normalize_drug_name(name) -> str:
 
 
 def normalize_cell_line(name) -> str:
-    """细胞系规范化(陷阱#3):MCF-7 vs MCF7 → 大写去连字符/空格。"""
+    """细胞系规范化(陷阱#3):大写 + 去除一切非字母数字(连字符/空格/点号/
+    下划线/冒号)——MCF-7 / mcf7 / HEL 92.1.7 / NIH:OVCAR-3 各变体归一后与
+    DepMap Model.csv StrippedCellLineName(纯字母数字)同构,精确匹配。"""
     s = str(name or "").strip().upper()
-    return _vote_re.sub("", s)
+    return _cell_re.sub("", s)
 
 
 def aggregate_pair_labels(df: pd.DataFrame, *, col_map: dict | None = None,

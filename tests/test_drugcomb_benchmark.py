@@ -77,6 +77,18 @@ class TestNormalize:
         assert dcb.normalize_cell_line("MCF-7") == "MCF7"
         assert dcb.normalize_cell_line(" mcf7 ") == "MCF7"
 
+    def test_cell_line_dot_colon_variants_match_depmap_stripped(self):
+        """G1 预检(2026-12-13)实测漏配:DrugComb 侧 "HEL 92.1.7"/"NIH:OVCAR-3"
+        旧口径(只剥空白/连字符/下划线)归一后带点号/冒号,与 DepMap Model.csv
+        StrippedCellLineName 的 "HEL9217"/"NIHOVCAR3"(纯字母数字)对不上 →
+        挂 pancancer。修订后两侧同构。"""
+        assert dcb.normalize_cell_line("HEL 92.1.7") == "HEL9217"
+        assert dcb.normalize_cell_line("NIH:OVCAR-3") == "NIHOVCAR3"
+        assert (dcb.normalize_cell_line("HEL 92.1.7")
+                == dcb.normalize_cell_line("HEL_92_1_7"))
+        # 药名口径不动(点号保留),两函数不共用剥离集
+        assert dcb.normalize_drug_name("vitamin.d3") == "vitamin.d3"
+
 
 class TestSplit:
     def _labels(self, n_pairs=10):
