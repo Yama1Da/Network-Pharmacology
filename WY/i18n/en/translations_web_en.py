@@ -272,6 +272,7 @@ TEXT_WEB_EN = {
     #      web n_perms defaults to 0, full perms stay in CLI/benchmark; "fill" never replaces by default (plan §4.4) ----
     "web.analysis.consensus_title": "Multi-method consensus",
     "web.analysis.consensus_hint": "RWR / DIAMOnD / neighbor expansion run on the same input, each adding K genes; consensus score = mean rank across methods (Borda); captured by ≥k methods marks a gene as consistent. The table is the full consensus table (seeds first).",
+    "web.analysis.consensus_verdict": "Consensus is not guaranteed to beat single methods; use it as a safeguard against method choice; the consistent badge is unaffected.",
     "web.analysis.consensus_seed_disease": "Seeds: full disease target set T_D ({disease}, four-source merged cache)",
     "web.analysis.consensus_seed_genes": "Seeds: the gene list of this analysis",
     "web.analysis.consensus_run": "Run consensus",

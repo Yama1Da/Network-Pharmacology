@@ -273,6 +273,7 @@ TEXT_WEB_ZH = {
     #      网页 n_perms 默认 0,全量档留 CLI/基准层;「填入」默认不替换(方案 §4.4) ----
     "web.analysis.consensus_title": "多方法一致性",
     "web.analysis.consensus_hint": "RWR / DIAMOnD / 近邻度扩张 三方法同一输入、各自新增 K 个基因,共识分 = 所属方法平均秩(Borda);被 ≥k 种方法捞入标记为「一致」。下表为完整共识表(种子在前)。",
+    "web.analysis.consensus_verdict": "共识不保证优于单方法，作选型保险用；「一致」标记不受影响。",
     "web.analysis.consensus_seed_disease": "种子来源:疾病靶点全集 T_D({disease},四源整合缓存)",
     "web.analysis.consensus_seed_genes": "种子来源:本次分析的基因列表",
     "web.analysis.consensus_run": "跑一致性",

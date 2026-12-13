@@ -178,6 +178,9 @@ function rankTitle(rank: number | null, isSeed: boolean): string {
   <section class="sec cons-panel">
     <h3 class="sec-title">{{ t('web.analysis.consensus_title') }}</h3>
     <p class="hint-line">{{ t('web.analysis.consensus_hint') }}</p>
+    <!-- 回测裁决注记(2026-12-13 负责人签字 B8,§4.3 降级条款生效;文案 C 版负责人定,
+         完整证据链归台账 B8 与方案 §4.3,面板只放结论) -->
+    <p class="hint-line">{{ t('web.analysis.consensus_verdict') }}</p>
     <p class="hint-line">{{ seedLine }}</p>
 
     <div class="cons-params">

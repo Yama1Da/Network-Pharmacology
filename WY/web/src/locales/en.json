@@ -87,6 +87,7 @@
  "web.analysis.consensus_fill_btn": "Fill seeds + consistent added genes into analysis input ({count} genes)",
  "web.analysis.consensus_filled": "Filled {count} genes (seeds + consistent added genes); click Start Analysis to re-run with the new seeds",
  "web.analysis.consensus_hint": "RWR / DIAMOnD / neighbor expansion run on the same input, each adding K genes; consensus score = mean rank across methods (Borda); captured by ≥k methods marks a gene as consistent. The table is the full consensus table (seeds first).",
+ "web.analysis.consensus_verdict": "Consensus is not guaranteed to beat single methods; use it as a safeguard against method choice; the consistent badge is unaffected.",
  "web.analysis.consensus_label_add": "K (added)",
  "web.analysis.consensus_label_k": "k (consistent)",
  "web.analysis.consensus_legend": "Darker = better rank among added genes (1 darkest); seed rows are not colored (their rank is just alphabetical order); cell number = rank within the module (same as the CSV), – = not captured by that method",
