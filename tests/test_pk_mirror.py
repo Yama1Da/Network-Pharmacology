@@ -181,6 +181,23 @@ def test_status_reads_local_state(monkeypatch):
     assert status["ttl_days"] == 180 and status["stale"] is False
 
 
+def test_status_counts_all_sid_naming_schemes():
+    """研究数不得按前缀猜(台账 B4,2026-12-13 修复):PK-DB 的 sid 三种命名并存——
+    PKDB000001 / 纯数字 10381807 / 作者年份 Caraco1999。此前只数 PKDB* 前缀,
+    本机镜像报 645、实为 802(漏 157 个研究)。镜像层自写的 _meta.json /
+    substance_map.json 与原子写的 .tmp 残片不是研究,不得计入。"""
+    raw = os.path.join(config.CACHE_DIR, config.PKDB_CACHE_SUBDIR)
+    os.makedirs(raw)
+    for name in ("PKDB000001.json", "10381807.json", "Caraco1999.json",
+                 "_meta.json", "substance_map.json", "10381807.json.tmp"):
+        with open(os.path.join(raw, name), "w", encoding="utf-8") as f:
+            json.dump({"sid": name}, f)
+    status = pk_mirror.mirror_status()
+    assert status["built"] is True and status["studies"] == 3
+    # 无 built_at 的 _meta.json → 回退取最新研究文件的修改时间,仍能算出建库时间
+    assert status["built_at"] and status["age"] is not None
+
+
 def test_index_failure_aborts(monkeypatch):
     """研究清单拉取失败 → MirrorIndexError(整批终止,不产出半个镜像)。
     模拟真实行为:request_with_retry 重试耗尽后返回 None,不抛异常。"""

@@ -52,6 +52,11 @@ logger = logging.getLogger(__name__)
 
 _TSV_EXT = ".tsv"
 _SKIP_EXT = (".png", ".pdf", ".jpg", ".xlsx")  # xlsx 需 openpyxl,暂不镜像,记入 skipped
+# 镜像目录里不是研究的文件(本模块自写的构建统计与物质映射)。枚举研究文件时按此
+# 排除,不按前缀猜——研究 sid 命名不统一,实测三种并存:PKDB000001 / 10381807(纯
+# 数字)/ Caraco1999(作者年份)。归一化层遍历同一目录用的是同一条规则
+# (reachability._cmax_observations/_fub_observations),两处须一起改。
+_NON_STUDY_FILES = frozenset(("_meta.json", "substance_map.json"))
 
 
 class MirrorIndexError(RuntimeError):
@@ -453,13 +458,17 @@ def build_mirror(force: bool = False, progress=None,
 
 def mirror_status() -> dict:
     """数据管理页"PK-DB 镜像"卡片的状态查询:built/研究数/建库时间/是否过 TTL。
-    只扫描目录与读 _meta.json,不联网。"""
+    只扫描目录与读 _meta.json,不联网。
+    研究数 = 目录内全部研究文件,排除 _NON_STUDY_FILES(2026-12-13 修复,台账 B4:
+    此前只数 PKDB* 前缀,漏掉数字 sid 与作者年份 sid 的研究——本机镜像报 645、
+    实为 802;归一化层早已全量纳入,故只错显示、不缺数据)。"""
     raw_dir = _raw_dir()
     ttl = int(config.PK_MIRROR_TTL_DAYS)
     if not os.path.isdir(raw_dir):
         return {"built": False, "studies": 0, "age": None, "stale": True,
                 "ttl_days": ttl, "built_at": ""}
-    sids = [f for f in os.listdir(raw_dir) if f.startswith("PKDB") and f.endswith(".json")]
+    sids = [f for f in os.listdir(raw_dir)
+            if f.endswith(".json") and f not in _NON_STUDY_FILES]
     meta: dict = {}
     if os.path.exists(_meta_path()):
         try:

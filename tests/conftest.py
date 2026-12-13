@@ -102,6 +102,19 @@ def _sandbox_caches(request, tmp_path, monkeypatch):
     monkeypatch.setattr(_mlp, "default_results_root",
                         lambda: str(tmp_path / "results"), raising=False)
 
+    # 基准实验日志同理(台账 B13):reachability_benchmark._append_log 的路径由模块
+    # 自身位置拼出、不经 config,上面的路径沙箱覆盖不到——测试调 run_calibration
+    # 曾把沙箱行写进真实 WY/benchmark/experiments.log(2026-11-29 队友侧 12 行中
+    # 7 行、本机 6 行全是沙箱行)。统一改道本次测试的临时目录;要断言日志行的
+    # 测试自行再 patch 成捕获(test_reachability_benchmark 即如此)。
+    import WY.benchmark.reachability_benchmark as _rb
+
+    def _append_log_sandbox(line: str, _path=str(tmp_path / "experiments.log")) -> None:
+        with open(_path, "a", encoding="utf-8") as f:
+            f.write(line)
+
+    monkeypatch.setattr(_rb, "_append_log", _append_log_sandbox)
+
 
 # ---- ML 测试降耗开关:默认瘦身跑,设 NPAP_ML_TEST_FULL=1 恢复生产参数 ----
 # Boruta 影子检验每次迭代都要训一棵随机森林,是 ML 套件约八成耗时的来源。
@@ -161,6 +174,24 @@ def _purge(pattern):
             os.remove(old)
         except OSError:
             pass
+
+
+def _skip_unless_interactome_built(species: str = "Human") -> None:
+    """带 real_interactome 标记的测试共用的跳过闸:读不到已构建的互作组就跳过。
+
+    is_built() 为假有两种成因,按开关状态分别说明,免得提示语误导:
+    - 未设 NPAP_TEST_REAL_INTERACTOME:沙箱把互作组目录换成了空临时目录,
+      本机构建与否无从得知(也无需得知);
+    - 已设开关:沙箱已豁免,是真的没构建——直接给出构建命令。
+    """
+    from WY.core import interactome as itx
+
+    if itx.is_built(species):
+        return
+    if os.environ.get("NPAP_TEST_REAL_INTERACTOME") == "1":
+        pytest.skip(f"{species} 背景互作组未构建:在 WY 目录下运行 python tools/build_interactome.py")
+    pytest.skip(f"{species} 背景互作组被 conftest 沙箱屏蔽;"
+                "设 NPAP_TEST_REAL_INTERACTOME=1 且本机已构建时才运行")
 
 
 def _atom_line(rec: str, serial: int, name: str, resn: str, chain: str,

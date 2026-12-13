@@ -101,3 +101,18 @@ def test_default_blacklist_pins_artifact_targets():
     assert {"LMNA", "GMNN"} <= set(default)
     assert {"LMNA", "GMNN"} <= set(config.CHEMBL_BLACKLIST_OPTIONS)
     assert config.TARGET_FILTER_VERSION >= 8
+
+
+def test_bench_version_and_sensitivity_bounds_defaults():
+    """提案 B 剩余常量合入(2026-12-13,台账 B9):
+    - SYNERGY_BENCH_VERSION:协同算法版本戳,正整数,随每次运行进 result.json
+      (清单 §5.3-1 版本递增纪律;初版 1);
+    - R_SENSITIVITY_BOUNDS:边界敏感性对照的备选可达边界,即方案 §3.2 两档
+      R≥3(75% 占据)/ R≥9(90% 占据)。清单与旧注释里的"R≥3/≥10"是"经验倍数"
+      旧措辞,方案 2026-11-04 已改占据语义——钉住出厂值,防两处口径再分叉。
+    两个常量都不在设置面板白名单内,运行时值不受本机 ui_settings 影响。"""
+    assert isinstance(config.SYNERGY_BENCH_VERSION, int)
+    assert config.SYNERGY_BENCH_VERSION >= 1
+    assert tuple(config.R_SENSITIVITY_BOUNDS) == (3.0, 9.0)
+    for name in ("SYNERGY_BENCH_VERSION", "R_SENSITIVITY_BOUNDS"):
+        assert name not in config.UI_SETTINGS_KEYS
