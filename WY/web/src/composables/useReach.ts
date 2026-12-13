@@ -1,8 +1,8 @@
 /**
- * 逐靶点可达性标注(W7,2026-11-25):主页三表与分析页 hub 表共用的懒取 +
- * 过滤逻辑。标注列默认开(数据到了就渲染,取数失败静默降级=列不出现,不影响
- * 一期结果);"过滤可关、默认只标注"(方案 §答辩FAQ)——过滤开关默认"全部"
- * 保一期行为。"暴露未知"独立显示,不与"不可达"合并(四档词表复用
+ * 逐靶点可达性标注:主页三表与分析页 hub 表共用的懒取 +
+ * 过滤逻辑。标注列默认开(数据到了就渲染,取数失败静默降级=列不出现,
+ * 主结果渲染不受影响);过滤可关、默认只标注——过滤开关默认"全部"。
+ * "暴露未知"独立显示,不与"不可达"合并(四档词表复用
  * web.synergy.reach_tier_*,单一真相源)。
  */
 import { computed, ref } from 'vue'
@@ -42,7 +42,7 @@ export function useReachAnnotation() {
     return reach.value?.genes[String(gene ?? '')]?.tier ?? 'unknown'
   }
 
-  /** unknown 档按真因拆词(2026-11-25 负责人定稿):分子缺失(no_exposure)=
+  /** unknown 档按真因拆词:分子缺失(no_exposure)=
    * "暴露未知",分母缺失(no_activity)= "活性未知"——metformin 暴露已知而
    * 靶点无活性记录的行,称"暴露未知"是误称;两词仍与"不可达"严格区分 */
   function word(gene: unknown): string {

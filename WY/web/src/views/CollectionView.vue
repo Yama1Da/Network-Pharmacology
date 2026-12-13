@@ -66,7 +66,7 @@ const { selected, toggle: toggleSel, allSelected, toggleAll, retain } = useSelec
 const { armed: confirmArm, tap: confirmTap } = useConfirmArm()
 
 async function load(): Promise<void> {
-  // 失败在内部吸收并置 loadFail(2026-11 审计 M8):首载/15s 定时刷新都是裸
+  // 失败在内部吸收并置 loadFail:首载/15s 定时刷新都是裸
   // void load(),异常无人接;首载失败时 loaded 停 false,页面停在无提示的空白。
   try {
     const listing = await api.collection(props.kind)

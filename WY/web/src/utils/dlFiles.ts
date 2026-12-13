@@ -46,7 +46,7 @@ const DL_PATTERNS: { suffix: string; key: string }[] = [
 /** 文件名 → 描述;t 为 vue-i18n 的取词函数(未映射键回退原始文件名)。 */
 export function dlDesc(name: string, t: (key: string) => string): string {
   // 最长后缀优先(顺序无关):_module_enrichment.csv 也以 _enrichment.csv 结尾、
-  // _enrichment_network.png 也以 _network.png 结尾,短后缀先匹配会错标(2026-11-28 勘误)
+  // _enrichment_network.png 也以 _network.png 结尾,短后缀先匹配会错标
   let hit: { suffix: string; key: string } | null = null
   for (const p of DL_PATTERNS) {
     if (name.endsWith(p.suffix) && (!hit || p.suffix.length > hit.suffix.length)) hit = p

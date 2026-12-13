@@ -1,20 +1,19 @@
-"""协同回收基准:DrugComb 标签聚合 + 防泄漏切分 + 分层报告
-(二期方案 §2.3;基准包第二件,清单 §1.6,队友实现)。
+"""协同回收基准:DrugComb 标签聚合 + 防泄漏切分 + 分层报告。
 
 定位:benchmark 是尺子——本文件只做"标签聚合 → 药对数据集 → 指标报告",
 不改打分算法;预测分数(协同置信)由协同预测管线产出后从外部传入。
 
-定稿口径(全部引方案 §12,不自行拍板):
+既定口径(不自行拍板):
   - 打分 ZIP,药对×细胞系粒度;ZIP ≥ +10 协同 / ≤ −10 拮抗 / |ZIP|<10 模糊带剔除
-    (B6 定稿;±5 平移敏感性已排期,由调用方以 zip_band 传参另跑)
-  - 药对级标签 = 多细胞系多数投票;平票或细胞系样本 <3 → 剔除(B6)
-  - 投票比例列 = 协同票数/有效票数(12.2-B6:全票协同与多数协同区分可信度)
-  - 细胞系→癌种:CCLE 单源主匹配(B5);失败不剔除,挂泛癌对照分层报告
-  - 泛癌对照基因集 = 1.9 产物(OT ∪ CancerMine),禁 COSMIC/MSigDB(许可)
+    (±5 平移敏感性可由调用方以 zip_band 传参另跑)
+  - 药对级标签 = 多细胞系多数投票;平票或细胞系样本 <3 → 剔除
+  - 投票比例列 = 协同票数/有效票数(全票协同与多数协同区分可信度)
+  - 细胞系→癌种:CCLE 单源主匹配;失败不剔除,挂泛癌对照分层报告
+  - 泛癌对照基因集 = OT ∪ CancerMine,禁 COSMIC/MSigDB(许可)
   - 防泄漏:调参/测试集按**药对**切分——同一药对的多细胞系记录跨侧即泄漏
     (评测虚高),泄漏闸显式断言(第一审核项)
 
-数据获取适配位:DrugComb 导出格式在 G1 预检核实;DEFAULT_COLUMN_MAP 按门户
+数据获取适配位:DrugComb 导出格式需先核实;DEFAULT_COLUMN_MAP 按门户
 常见导出命名给默认映射,可传参覆盖。药名/细胞系名规范化后匹配失败的进
 unmatched 报告,不静默丢(陷阱#2/#3)。
 """
@@ -33,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 BENCHMARK_SCHEMA = "drugcomb_benchmark.v1"
 
-# G1 预检前默认列映射(DrugComb 门户导出常见命名;预检后如不符,调用方传参覆盖)
+# 默认列映射(DrugComb 门户导出常见命名;如不符,调用方传参覆盖)
 DEFAULT_COLUMN_MAP = {
     "drug_row": "drug_row",
     "drug_col": "drug_col",
@@ -44,8 +43,8 @@ DEFAULT_COLUMN_MAP = {
 _vote_re = re.compile(r"[\s\-_]+")
 # 细胞系与药名分用两个正则:细胞系名除连字符/空格外还有点号与冒号变体
 # (DrugComb 侧 "HEL 92.1.7"/"NIH:OVCAR-3" vs DepMap Model.csv stripped 名
-# "HEL9217"/"NIHOVCAR3"——2026-12-13 G1 预检实测漏配后修订;全字符集剥离
-# 在 Model.csv 2554 名上零碰撞),药名保留 _vote_re 旧口径不动
+# "HEL9217"/"NIHOVCAR3"——须全字符集剥离才能配平;已在 Model.csv 2554 名上
+# 验证零碰撞),药名不走此正则,仍用 _vote_re
 _cell_re = re.compile(r"[^A-Za-z0-9]+")
 
 
@@ -68,7 +67,7 @@ def aggregate_pair_labels(df: pd.DataFrame, *, col_map: dict | None = None,
                           zip_band: float = 10.0,
                           min_cell_lines: int = 3,
                           block_agg: str = "median") -> dict:
-    """DrugComb 记录 → 药对级标签表(§2.3 定稿口径)。
+    """DrugComb 记录 → 药对级标签表。
     步骤:规范化 → (药对,细胞系)粒度聚合(block 多记录取中位数,复核点)→
     模糊带剔除 → 多数投票(平票或 <min_cell_lines 剔除)→ 投票比例列。
     返回 {"labels": DataFrame, "stats": dict(各剔除环节计数,不静默丢)}。
@@ -78,10 +77,10 @@ def aggregate_pair_labels(df: pd.DataFrame, *, col_map: dict | None = None,
     cm.update(col_map or {})
     need = ["drug_row", "drug_col", "cell_line", "zip"]
     # 检查源列名(cm[c])是否在原始表里——归一名是本函数产出的列,拿它查原始表
-    # 永远缺失(首跑即被手算测试抓出的检查键错位)
+    # 永远缺失(检查键必须用源列名)
     missing = [c for c in need if cm[c] not in df.columns]
     if missing:
-        raise RuntimeError(f"列映射后缺失必需列: {missing}(G1 预检核实导出格式)")
+        raise RuntimeError(f"列映射后缺失必需列: {missing}(请核实导出格式)")
     d = df.copy()
     d["drug_row"] = d[cm["drug_row"]].map(normalize_drug_name)
     d["drug_col"] = d[cm["drug_col"]].map(normalize_drug_name)
@@ -110,7 +109,7 @@ def aggregate_pair_labels(df: pd.DataFrame, *, col_map: dict | None = None,
         label = 1 if n_syn * 2 > n else 0
         if n_syn * 2 == n:
             stats["pairs_dropped_tie"] += 1
-            continue  # 平票剔除(B6)
+            continue  # 平票剔除
         rows.append({"drug_row": row, "drug_col": col, "n_cell_lines": n,
                      "n_votes": n, "n_syn": n_syn, "vote": label,
                      "vote_label": label,
@@ -132,7 +131,7 @@ def assert_pair_split_clean(train_pairs: set, test_pairs: set) -> None:
 
 def split_pairs(labels: pd.DataFrame, *, test_frac: float = 0.3,
                 seed: int = 0) -> dict:
-    """药对粒度切分(§2.3:固定种子,切分清单整体进参数快照)。
+    """药对粒度切分(固定种子,切分清单整体进参数快照)。
     返回 {"train": labels 子集, "test": labels 子集,
           "pairs": {"train": [...], "test": [...]}};泄漏闸显式断言。"""
     pairs = (labels[["drug_row", "drug_col"]]
@@ -155,7 +154,7 @@ def map_lineage(cell_lines, ccle: pd.DataFrame, *,
                 ccle_cell_col: str = "cell_line",
                 ccle_lineage_col: str = "lineage",
                 pancancer_label: str = "pancancer") -> dict:
-    """CCLE 谱系映射(B5:单源主匹配;失败挂泛癌对照,不剔除)。
+    """CCLE 谱系映射(单源主匹配;失败挂泛癌对照,不剔除)。
     ccle 表规范化后精确匹配;返回 {"lineage": {cell_line: 谱系或 pancancer},
     "unmatched": [...]}——unmatched 由调用方写报告(不静默丢,陷阱#3)。"""
     table = {normalize_cell_line(c): str(l)
@@ -166,7 +165,7 @@ def map_lineage(cell_lines, ccle: pd.DataFrame, *,
         if norm in table:
             lineage[str(c)] = table[norm]
         else:
-            lineage[str(c)] = pancancer_label  # B5:失败挂泛癌,不剔除
+            lineage[str(c)] = pancancer_label  # 失败挂泛癌,不剔除
             unmatched.append(str(c))
     return {"lineage": lineage, "unmatched": unmatched}
 
@@ -187,7 +186,7 @@ def stratified_report(labels_with_pred: pd.DataFrame, *,
                       geometry_col: str | None = None,
                       lineage_col: str | None = None,
                       top_k: int | None = None) -> pd.DataFrame:
-    """分层报告(§2.3):AUROC(sklearn,不手写)+ Top-K 回收;分层维度 =
+    """分层报告:AUROC(sklearn,不手写)+ Top-K 回收;分层维度 =
     (重叠/互补,若提供 geometry 列)×(映射成功/泛癌,若提供 lineage 列)。
     返回 DataFrame[stratum, n_pairs, auroc, topk_recall(可空)]。"""
     rows = []
@@ -215,7 +214,7 @@ def stratified_report(labels_with_pred: pd.DataFrame, *,
 
 
 def load_table(path: str, col_map: dict | None = None) -> pd.DataFrame:
-    """DrugComb 导出文件加载(G1 预检后回填格式;CSV/TSV 按扩展名)。"""
+    """DrugComb 导出文件加载(CSV/TSV 按扩展名)。"""
     sep = "\t" if path.lower().endswith((".tsv", ".txt")) else ","
     df = pd.read_csv(path, sep=sep, encoding="utf-8-sig")
     if col_map:
@@ -245,7 +244,7 @@ def save_results(res: dict, out_dir: str) -> dict:
 def main(argv=None) -> int:
     """CLI 入口(退出码约定:全成 0/任一败 1)。输入 = DrugComb 导出文件 +
     预测分数表(协同预测管线产出);报告 = 分层 AUROC/Top-K。"""
-    ap = argparse.ArgumentParser(description="DrugComb 协同回收基准(方案 §2.3)")
+    ap = argparse.ArgumentParser(description="DrugComb 协同回收基准")
     ap.add_argument("--labels", required=True, help="DrugComb 导出文件(CSV/TSV)")
     ap.add_argument("--predictions", required=True,
                     help="药对预测分数表:drug_row,drug_col,<score_col>[,geometry]")

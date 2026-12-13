@@ -403,7 +403,7 @@ def _links_to_edges(links_df: pd.DataFrame, id2sym: dict, confidence: int) -> pd
 
 def _write_edges_auto(df: pd.DataFrame, stem: str) -> str:
     """把边表保存到磁盘,返回实际文件路径。优先 parquet;失败时回退 CSV——
-    纯文本没有反序列化执行风险,不再像旧版那样回退 pickle(本地缓存一旦被篡改即任意代码执行)。
+    纯文本没有反序列化执行风险,不做 pickle 回退(本地缓存一旦被篡改即任意代码执行)。
     先写 .tmp 再原子替换:构建中途被 Stop/中断不会留下半截边表顶替旧缓存。"""
     try:
         path = stem + ".parquet"
@@ -424,7 +424,7 @@ def _read_edges_auto(path: str) -> pd.DataFrame:
     if path.endswith(".parquet"):
         return pd.read_parquet(path)
     if path.endswith(".pkl"):
-        # 仅兼容读取旧版产生的 .pkl 缓存;新构建不再写 pickle
+        # .pkl 是历史构建遗留的缓存格式,仅兼容读取;新构建一律写 parquet/CSV
         return pd.read_pickle(path)
     return pd.read_csv(path, encoding="utf-8-sig", comment="#")
 
@@ -644,7 +644,7 @@ def clear_runtime_caches() -> None:
     # 邻近度/RWR 的 LCC 上下文缓存也依赖背景网络:不清的话同进程重建后
     # 仍会用旧图算零分布。缓存仅 _lcc_context_cached 一层(按物种+置信度+版本
     # 键控),外层 _lcc_context 刻意不缓存——包了的话此处清不到,重建/切版本
-    # 后会静默用旧图计算(2026-11 P0-A)。(函数内导入,避免与
+    # 后会静默用旧图计算。(函数内导入,避免与
     # network_algorithms 循环依赖)
     from . import network_algorithms
 

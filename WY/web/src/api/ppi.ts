@@ -1,4 +1,4 @@
-/** PPI 分析(阶段 3a)+ 疾病模块多方法一致性(模块C 面板):类型与端点,
+/** PPI 分析 + 疾病模块多方法一致性(模块C 面板):类型与端点,
  * 字段与 api/ppi.py、api/modules.py 一一对应。 */
 
 import { json, post } from './http'
@@ -68,7 +68,7 @@ export interface RwrSideResult {
   top_nonseed?: RwrRow[]
 }
 
-/* ---- 疾病模块多方法一致性(二期方案 §4.4,模块C 面板):字段与 api/modules.py 一一对应 ---- */
+/* ---- 疾病模块多方法一致性(模块C 面板):字段与 api/modules.py 一一对应 ---- */
 
 /** consensus 表单行;秩/共识分的 null = 未被该方法捞入(非成员) */
 export interface ConsensusRow {
@@ -97,8 +97,7 @@ export interface ModulesConsensusResult {
    * interactome_not_built/rwr_failed/k_add_unavailable——前端映射 i18n */
   reason?: string
   schema?: string
-  /** k_add = 每个方法新增的基因数 K,模块规模 = 落在互作组内的种子数 + K
-   *  (2026-12-13 取代模块总规模 N:N 口径下靶点数 ≥ N 的疾病三方法零扩张) */
+  /** k_add = 每个方法新增的基因数 K,模块规模 = 落在互作组内的种子数 + K */
   params: { k_add: number; k: number; n_perms: number | null }
   coverage: {
     seeds_total: number
@@ -149,7 +148,7 @@ export interface PpiResult {
     enr_total?: number
     enr_modules?: number
   } | null
-  /** W7 招牌图摘要:gate=false 时前端显示结论行;gate=true 看 artifacts 的 reach_compare_png */
+  /** 暴露约束前后排序对比摘要:gate=false 时前端显示结论行;gate=true 看 artifacts 的 reach_compare_png */
   reach_compare: { gate: boolean; judged: number; total: number } | null
   /** 运行目录全量文件清单(除 analysis_meta.json 内部元数据)——下载区逐文件列出 */
   files: { name: string; rel: string }[]
@@ -168,7 +167,7 @@ export interface PpiAnalyzeBody {
 }
 
 export const ppiApi = {
-  /* ---- PPI 分析(阶段 3a) ---- */
+  /* ---- PPI 分析 ---- */
   analyzePpi: (body: PpiAnalyzeBody): Promise<{ job_id: string }> =>
     post('/api/ppi/analyze', body),
 
@@ -185,7 +184,7 @@ export const ppiApi = {
 
   /* 疾病模块多方法一致性(模块C 面板):jobs 异步,产物落运行目录进下载列表;
    * k_add = 每个方法新增的基因数 K;n_perms 网页默认 0(置换检验全量档留 CLI/基准层,
-   * 性能红线见 api/modules.py)。接口不再接受模块总规模 n(传了即 400) */
+   * 性能红线见 api/modules.py)。接口不接受模块总规模 n(传了即 400) */
   modulesConsensus: (body: {
     directory_rel: string
     prefix: string

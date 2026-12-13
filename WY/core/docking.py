@@ -54,7 +54,7 @@ def _unique_path(path: str) -> str:
 def download_pdb(pdb_id: str) -> str:
     """按 PDB 编号下载受体结构文件;之前下载过则直接复用本地文件。返回本地路径。
 
-    RCSB 对部分条目不提供旧版 PDB 格式(逐条目判断,如 8VHE),.pdb 404 时
+    RCSB 对部分条目不提供 PDB 格式(逐条目判断,如 8VHE),.pdb 404 时
     自动改下 mmCIF 并按 _atom_site 原样转写成 PDB(cif_atom_site_to_pdb),
     ATOM/HETATM 语义不变,后续清洗/转 pdbqt/盒子推断链路无感。
     """
@@ -223,10 +223,10 @@ def prepare_ligand_pdbqt(sdf_path: str, out_path: str | None = None) -> str:
 # -------------------- 受体链 --------------------
 
 
-# RCSB 批量检索:逐基因搜索(召回与旧版一致)按 4 路并发执行,元数据阶段
+# RCSB 批量检索:逐基因搜索按 4 路并发执行,元数据阶段
 # 合并成少数几次 GraphQL 批量请求(实测把每基因最多 20 次元数据请求压到
-# 全局约 1 次/100 个结构)。曾尝试把多个基因合并进一次 OR 搜索,实测相关度
-# 排序会把部分基因的结果挤出截断上限(如 TP53 完全丢失),故不采用。
+# 全局约 1 次/100 个结构)。不用把多个基因合并进一次 OR 搜索:实测相关度
+# 排序会把部分基因的结果挤出截断上限(如 TP53 完全丢失)。
 _RCSB_GRAPHQL_CHUNK = 100
 _RCSB_SEARCH_URL = "https://search.rcsb.org/rcsbsearch/v2/query"
 _RCSB_GRAPHQL_URL = "https://data.rcsb.org/graphql"
@@ -251,10 +251,10 @@ query ($ids: [String!]!) {
 
 
 def composition_flag(n_protein, n_dna, n_rna) -> str:
-    """按聚合物组分给受体检索结果加防呆标注(2026-10-15 AGT 三重撞名事故的防再犯措施)。
+    """按聚合物组分给受体检索结果加防呆标注。
 
     基因符号全文检索会混入撞名条目,其中最危险的是不含任何蛋白质的纯核酸结构
-    (如事故中的 2MMQ)。返回值:"dna_only"(无蛋白,不能作蛋白对接受体)、
+    (如 2MMQ)。返回值:"dna_only"(无蛋白,不能作蛋白对接受体)、
     "has_nucleic"(蛋白+核酸复合物,受体清洗不剥离核酸原子,警示)、""(正常或组分未知)。
     某项计数缺失(旧条目无该字段)时按保守策略处理:不因未知而阻断,已知含核酸即警示。
     """
@@ -271,8 +271,8 @@ def composition_flag(n_protein, n_dna, n_rna) -> str:
 
 
 def _rcsb_search_entry_ids(gene_symbol: str, max_hits: int) -> list[str]:
-    """在 RCSB 中用基因符号精确检索结构,返回 entry 编号列表(最多 max_hits 条)。
-    与旧的逐基因检索完全同一查询,保证召回一致;失败向上抛错。
+    """在 RCSB 中用基因符号精确检索结构,返回 entry 编号列表(最多 max_hits 条);
+    失败向上抛错。
     """
     from WY import config
     from .http_client import request_with_retry
@@ -369,7 +369,7 @@ def fetch_receptor_candidates_batch(genes: list[str], max_hits: int = 20,
                                     progress_cb=None,
                                     raise_on_search_failure: bool = False) -> dict[str, pd.DataFrame]:
     """批量查询多个基因的 PDB 候选结构,返回 {基因符号: 候选表};progress_cb(0~1) 可选,用于页面进度条。
-    搜索与旧的逐基因检索同一查询保证召回一致、按 4 路并发,元数据合并为 GraphQL 批量请求使总请求数与基因数解耦;查无实验结构的基因在 allow_alphafold 开启时追加 AlphaFold 预测结构兜底。
+    搜索按 4 路并发执行,元数据合并为 GraphQL 批量请求使总请求数与基因数解耦;查无实验结构的基因在 allow_alphafold 开启时追加 AlphaFold 预测结构兜底。
     raise_on_search_failure=True 时检索服务不可达直接抛出底层异常(单基因入口用,
     由包装层翻译成可读错误);默认 False 按无结构处理,不让整批报废。
     """
@@ -381,7 +381,7 @@ def fetch_receptor_candidates_batch(genes: list[str], max_hits: int = 20,
     if not uniq:
         return results
 
-    # 1) 并发逐基因搜索(与旧版同一查询,召回一致)
+    # 1) 并发逐基因搜索
     from concurrent.futures import ThreadPoolExecutor
 
     gene_ids: dict[str, list[str]] = {}
@@ -414,7 +414,7 @@ def fetch_receptor_candidates_batch(genes: list[str], max_hits: int = 20,
         if progress_cb:
             progress_cb(0.7 + (idx + 1) / max(len(gql_chunks), 1) * 0.3)
 
-    # 3) 按基因组装结果表(与旧版字段完全一致,新增 flag 防呆标注列;个别 entry 元数据缺失按缺信息展示)
+    # 3) 按基因组装结果表(含 flag 防呆标注列;个别 entry 元数据缺失按缺信息展示)
     for g, ids in gene_ids.items():
         rows = [{"pdb_id": eid,
                  "resolution": meta.get(eid, {}).get("resolution"),
@@ -830,7 +830,7 @@ def save_docking_result(prefix: str, gene: str, pdb_id: str, cid: int | None, bo
                         receptor_source: str = "experiment",
                         pose_mode: int | None = None,
                         extra_meta: dict | None = None) -> str:
-    """归档本次对接成果:打分表、所选构象和参数信息存入结果文件夹,并清理旧版本。
+    """归档本次对接成果:打分表、所选构象和参数信息存入结果文件夹,并按版本上限清理旧结果。
     pose_mode 提供时归档用户选定的 pose,未提供(默认)归档打分最佳的构象。
     extra_meta 由调用方补充额外溯源字段(如自带上传结构的原始文件名与 sha256)。"""
     from WY import config

@@ -21,7 +21,7 @@ export interface AnalysisJobDeps {
 }
 
 /** 分析页主作业与结果数据源:ppi 提交/轮询/恢复、七阶段进度显示、hub 表
- * 可达性标注列与过滤(W7)、paramsStale 参数过期标记。ppi 是全页唯一结果
+ * 可达性标注列与过滤、paramsStale 参数过期标记。ppi 是全页唯一结果
  * 对象——富集/重跑合并/下载/一致性胶水均从壳层解构的 ppi 读取。
  * 在 setup 上下文中调用。 */
 export function useAnalysisJob(deps: AnalysisJobDeps) {
@@ -35,7 +35,7 @@ export function useAnalysisJob(deps: AnalysisJobDeps) {
     return a.length !== b.length || a.some((v, i) => String(v) !== String(b[i]))
   })
 
-  /* 可达性标注(W7):names 模式才有药物语境,任务完成后懒取,挂在 hub 表;
+  /* 可达性标注:names 模式才有药物语境,任务完成后懒取,挂在 hub 表;
    * genes 模式粘贴基因清单无暴露语义,不取数不渲染(共享逻辑见 useReach.ts) */
   const {
     reachFilter, load: loadReach, reset: resetReach, hasReach,
@@ -49,7 +49,7 @@ export function useAnalysisJob(deps: AnalysisJobDeps) {
     else resetReach()
   })
 
-  /* hub 表标注列:行内基因列名固定 gene(metrics_df 口径);过滤默认"全部"保一期 */
+  /* hub 表标注列:行内基因列名固定 gene(metrics_df 口径);过滤默认"全部" */
   const hubCols = computed<string[]>(() => {
     const base = ppi.value?.hub_table.length ? Object.keys(ppi.value.hub_table[0]) : []
     if (hasReach.value && !base.includes('__reach')) base.push('__reach')

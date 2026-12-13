@@ -1,8 +1,8 @@
 <script setup lang="ts">
-/** 协同预测页(二期):药物对表单 + 页级参数(N/置换轮数,Settings 作初始默认,页内覆盖)
+/** 协同预测页:药物对表单 + 页级参数(N/置换轮数,Settings 作初始默认,页内覆盖)
  * + jobs 进度(stage 码映射文案,fraction 由核心按零分布轮数推进)+ 契约 synergy.v1.1 结果渲染。
  * 结果页联动:归档落 synergy-results/,「协同分析结果管理」提供历史清单/复现回填。
- * 措辞红线(§1.3):geometry 三枚举只述几何事实,禁译"协同/拮抗"。
+ * 措辞红线:geometry 三枚举只述几何事实,禁译"协同/拮抗"。
  * 深色适配:仅家族类 + 布局 scoped 样式,色值全走 var(--c-*),无硬编码。 */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -87,7 +87,7 @@ function run(): void {
     return
   }
   if (drugA.value.trim().toLowerCase() === drugB.value.trim().toLowerCase()) {
-    // 同药组合(2026-11-18 定案:仅警告不拦截):引擎照算(恒等式 s(A,A)=−d_AA/n
+    // 同药组合(仅警告不拦截):引擎照算(恒等式 s(A,A)=−d_AA/n
     // 有单测),输出为平凡重叠;真需要的用户(如自检基线)可跑,结果面板另有徽章
     flash(t('web.synergy.warn_same_drug'))
   }

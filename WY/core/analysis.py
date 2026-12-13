@@ -140,7 +140,7 @@ def expand_targets_with_rwr(genes: list[str], rwr_expand: int,
     未启用(<=0)或基因集为空时不尝试,原样返回;失败时按原基因集返回并把原因写入
     info["error"],调用方自行降级,不让分析挂掉。prefix 后缀标记"请求了扩展":
     成功时查询集确已扩展;失败时查询集仍是原交集,但下游缓存/目录沿用同一命名规则
-    便于对照(旧 CLI 失败路径不带后缀,收敛时已统一到网页规则)。"""
+    便于对照。"""
     info: RwrExpansion = {"attempted": False, "ok": False, "added": [],
                           "cached": False, "error": None}
     if int(rwr_expand) <= 0 or not genes:
@@ -166,15 +166,14 @@ def build_ppi_stack(genes: list[str], *, score: float, label: str | None,
     STRING_QUERY_LIMIT 截断 → STRING 抓边 → 建图 → 拓扑指标 → MCC → hub 标记 → 核心靶点。
 
     截断规则与 fetch_string_ppi 内部一致，此处先行截断并如实返回 truncated 标记与
-    截断后的 genes（网页手动模式原先静默依赖 fetch 内部截断，收敛后两端标记一致）。
+    截断后的 genes（两端标记一致）。
     MCC 无条件尝试（核心靶点无论 hub_method 取哪种都按 MCC 挑选；失败降级为空映射继续）；
-    MCC 成功且 metrics_df 尚无 mcc 列时补一列（fillna 0.0，保证指标表 CSV 完整——
-    网页侧原先在 build_main_figures 里补列且零值落成 NaN，收敛后统一为 0.0）。
+    MCC 成功且 metrics_df 尚无 mcc 列时补一列（fillna 0.0，保证指标表 CSV 完整、零值不落成 NaN）。
 
     返回 dict：genes（截断后）/ truncated / edges_df（fetch 失败归一化为空表，可能为空）/
     graph / metrics_df / mcc_map / hub_rule / hub_method_eff / core_genes。
-    hub_method_eff：请求 "mcc" 但 mark_hub_genes 实际退回 degree 时为 "degree"（与网页
-    原判定一致），否则等于 hub_method。边表为空时 graph/metrics 仍会构建（全孤立节点图），
+    hub_method_eff：请求 "mcc" 但 mark_hub_genes 实际退回 degree 时为 "degree"，
+    否则等于 hub_method。边表为空时 graph/metrics 仍会构建（全孤立节点图），
     由调用方按需分支（CLI 判失败，网页沿用全孤立节点流程）。
     """
     from WY import config
@@ -543,10 +542,11 @@ def run_ppi_analysis(mode, drug_name, disease_name, gene_text, score,
         genes=genes,
         progress=progress)
 
-    # ---- Step 5.6(可选,W7 招牌图,2026-11-27):暴露约束前后排序对比 ----
-    # 仅 names 模式;数据源 = RWR 药侧种子得分(一期等权)× w(R) 档位权重
-    # (w_unknown=0.5 为 1.7 校准前临时口径);渲染门槛 max(5, ceil(5%×N)) 见
-    # 方案 §3.2。失败/低于门槛只跳过自身或回结论行摘要,不推翻主报告。
+    # ---- Step 5.6(可选):暴露约束前后排序对比 ----
+    # 仅 names 模式;数据源 = RWR 药侧种子得分 × w(R) 档位权重
+    # (权重与渲染门槛 max(5, ceil(5%×N)) 的定义在 reach_compare,权重可被
+    # config.REACH_TIER_WEIGHTS 覆盖)。失败/低于门槛只跳过自身或回结论行摘要,
+    # 不推翻主报告。
     reach_compare: dict | None = None
     if mode == "names" and drug_name.strip():
         try:

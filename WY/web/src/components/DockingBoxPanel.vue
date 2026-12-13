@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Step 4 对接盒(Phase 4 D2 自 DockingView 拆出):自动推断/手动微调对接盒
+/** Step 4 对接盒:自动推断/手动微调对接盒
  * 坐标与盒预览 iframe。box 由壳层持有经 v-model 双向——壳层 canRun 与
  * Step 4 完成徽标都要读它;boxMeta/boxBusy/boxKey 为组件私有。expose clear()
  * 供壳层 resetSteps4to6 / resetDownstream 显式编排清场。 */
@@ -21,8 +21,8 @@ const { t } = useI18n()
 
 const boxMeta = ref<{ clamped: boolean; inferred_ligands: string[] | null; residues: string[] } | null>(null)
 const boxBusy = ref(false)
-// 盒子预览重建计数:iframe 的 src 固定指向 box-3d,微调/重推不重建就永远不刷新
-// (QA 2026-11-09 反馈)。递增同时改 src(?v=)与 :key,防缓存且强制重挂载。
+// 盒子预览重建计数:iframe 的 src 固定指向 box-3d,微调/重推不重建就永远不刷新。
+// 递增同时改 src(?v=)与 :key,防缓存且强制重挂载。
 const boxKey = ref(0)
 
 async function inferBox(): Promise<void> {
@@ -54,7 +54,7 @@ async function applyManualBox(): Promise<void> {
   }
 }
 
-/** 盒坐标输入解析(2026-11 审计 M2):空串 Number('')===0 会把坐标静默清零,
+/** 盒坐标输入解析:空串 Number('')===0 会把坐标静默清零,
  * '-'/'.' 等逐字符中间态是 NaN 会被后端 422 拒掉——两类都直接放弃本次编辑,
  * 保留旧值,等用户输完整数字再落。 */
 function parseBoxInput(e: Event): number | null {

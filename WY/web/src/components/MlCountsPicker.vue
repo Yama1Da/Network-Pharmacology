@@ -11,7 +11,7 @@ const props = defineProps<{
   fields: MlCountsField[]
   /** counts 列名全集:算 spill 用(建议前缀波及组外列,如 D5_20 与 D5_20B 并存) */
   allCols: string[]
-  /** 数据上下文 GSE:切换即清本选择器(拆分前由壳层 watch(gse) 统一清) */
+  /** 数据上下文 GSE:切换即清本选择器 */
   gse: string
   unusable: boolean
   flash: (msg: string) => void
@@ -37,7 +37,7 @@ const valid = computed(() => {
   if (!caseVal.value || !ctrlVal.value) return null
   if (caseVal.value === ctrlVal.value) return { ok: false, reason: 'same' }
   // 组内列名无公共前缀(如 run accession 混名)→ 建议为空,填入会得到空正则:
-  // 空正则匹配一切,canRun 也会因正则为空而锁死,必须在此拦下(QA 2026-11-09)
+  // 空正则匹配一切,canRun 也会因正则为空而锁死,必须在此拦下
   if (!caseGroup.value?.suggest || !ctrlGroup.value?.suggest) return { ok: false, reason: 'no_lcp' }
   if ((caseGroup.value?.columns.length ?? 0) < 3
       || (ctrlGroup.value?.columns.length ?? 0) < 3) return { ok: false, reason: 'small' }

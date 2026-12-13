@@ -27,11 +27,10 @@ EXPORT_FILE_RE = re.compile(r"^npap_export_\d{8}_\d{6}\.zip$")
 MANIFEST_NAME = "manifest.json"
 MANIFEST_VERSION = 1
 # 目录集合类范围;ui_settings 是单文件范围,单独处理。ppi/synergy 各自锚定
-# downloads 下的专属产物目录(2026-11 拆分:原 analysis 一个范围整目录打包,
-# 导入预览只能整目录决策;拆开后按单条结果列条目,与 star/geo 粒度一致)。
+# downloads 下的专属产物目录,按单条结果列条目,与 star/geo 粒度一致。
 DIR_KINDS = ("ppi", "synergy", "star", "geo")
 ALL_SCOPES = (*DIR_KINDS, "ui_settings", "query_history")
-# 旧版包(≤2026-11)的条目 kind:analysis=downloads 根整目录打包。仅在导入侧
+# 旧版导出包的条目 kind:analysis=downloads 根整目录打包。仅在导入侧
 # 认识(manifest 校验/落盘映射),导出范围里已不存在。
 _LEGACY_KINDS = ("analysis",)
 
@@ -129,7 +128,7 @@ def build_export_bundle(scopes, out_path: str, progress=None) -> dict:
 
     compresslevel=1:deflate 快速档——结果内容以文本+已压缩数据为主,较缺省
     level 6 实测约 2~3 倍提速,压缩比损失很小(0.53→约0.56)。进度按累计字节
-    回调(此前按 scope 粗粒度,一年数据量的包会让进度条停格十几分钟)。
+    回调,大包也能平滑推进(粗粒度回调会让进度条长时间停格)。
     progress(fraction, text) 供 job 进度回调;返回统计供 job result 与前端提示。"""
     from WY import config
 

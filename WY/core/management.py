@@ -252,7 +252,7 @@ def update_all_cache_files(spec: dict, cache_hours: int | None = None, *,
     保证全部抓到新数据。
     merged 整合依赖全部来源的最新结果,保持串行收尾。
     on_progress 为可选进度回调 on_progress(frac, text):frac∈[0,1],text 为已翻译的
-    进度文案,由界面层决定呈现方式(如 st.progress,仅限页面线程传入);本模块不碰 UI。
+    进度文案,由界面层决定呈现方式(仅限界面线程传入);本模块不碰 UI。
     max_workers 为并发上限。
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -289,7 +289,7 @@ def update_all_cache_files(spec: dict, cache_hours: int | None = None, *,
     rows: list[dict] = []
     if jobs:
         # 阶段 0 即报数:_tick 按文件完成数发,首个文件完成前的静默期里界面不再只有
-        # 静态兜底文案,提交一拍内就有真实进度信息(2026-11 B+C 定案)
+        # 静态兜底文案,提交一拍内就有真实进度信息
         _tick(0.0, "mgmt.prog.start", total=len(jobs))
         # 入口按域名定向清一次 HTTP 响应缓存(只清本批涉及来源的域名,其余数据源
         # 缓存不受影响):每文件中途清理会干扰其他线程的在途请求,且批量开始后
@@ -359,7 +359,7 @@ def save_api_env(changes: dict) -> list[str]:
     密钥框不回显当前值,空输入天然等于"不修改"。返回实际生效的键名;写盘失败时
     异常原样抛出由调用方提示。
     落盘格式由 set_key 决定(单引号包裹、反斜杠转义为 \\\\):这是设计内形态,
-    dotenv 读回时无损还原,与手写单反斜杠的旧行为等价。
+    dotenv 读回时无损还原,等价于手写的单反斜杠值。
     CLI 与 Web 进程共享 API.env:落盘对 CLI 在其下次启动时生效,本进程即时生效。
     日志只记键名不记值,密钥与路径都不应进入日志文件。"""
     from WY import config
@@ -388,7 +388,7 @@ def save_api_env(changes: dict) -> list[str]:
 def activate_string_version(version: str) -> str:
     """切换 STRING 数据版本并使全部派生项即时生效(设置齿轮与 TS 设置页共用):
     版本常量、版本化子域名 API 地址、互作组运行时缓存(图/度表/LCC 按版本隔离,
-    清一次防旧版本残留),并持久化到 ui_settings.json。
+    清一次防历史版本缓存残留),并持久化到 ui_settings.json。
     调用方负责先做格式校验(normalized_string_version)与下载站探活(string_version_exists)。"""
     import WY.config as config
     from WY.core.interactome import clear_runtime_caches

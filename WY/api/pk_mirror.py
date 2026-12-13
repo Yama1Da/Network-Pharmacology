@@ -53,12 +53,11 @@ def pk_mirror_build(body: BuildBody | None = None) -> dict:
 
     def task(progress) -> dict:
         result = build_mirror(force=force, progress=progress)
-        # 级联归一化(2026-11-25 负责人定稿,方案 §3.1 分层的用意所在):
-        # 镜像落盘后顺手跑三件套(force=True——数据随镜像刷新,规则版本不变),
-        # 本地 5 秒级;新部署不再出现"镜像建了、可达性列全 —"的断链。
+        # 级联归一化:镜像落盘后顺手跑三件套(force=True——数据随镜像刷新,
+        # 规则版本不变),本地 5 秒级;避免新部署出现"镜像建了、可达性列全 —"的断链。
         # 失败不推翻镜像结果:显式记 normalize_error,可再次"更新"重试。
         # 构建统计 meta 没有 studies 键(键名为 studies_indexed/studies_built/
-        # studies_skipped_existing),此前这里恒打印 None(2026-12-13 修,台账 B4)
+        # studies_skipped_existing)。
         logger.debug("PK 镜像构建完成(studies_indexed=%s, built=%s, skipped=%s),开始归一化级联",
                      result.get("studies_indexed"), result.get("studies_built"),
                      result.get("studies_skipped_existing"))

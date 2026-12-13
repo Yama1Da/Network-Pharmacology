@@ -1,8 +1,7 @@
 <script setup lang="ts">
 /** 分析页模块检测折叠区:重跑(Louvain 模块 + 模块富集长表)+ 摘要表与
  * 无信号/失败提示。重跑经 jobs 异步,完成 emit('done', result) 由父级合并回
- * PpiResult.modules(拆分前 onDone 内联合并逻辑);api.rerunModules 自模板
- * 内联移入 script。doneText 走 useJob,完成 flash 在父级。 */
+ * PpiResult.modules。doneText 走 useJob,完成 flash 在父级。 */
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type PpiResult, type Row } from '../api'
@@ -79,7 +78,7 @@ function toModules(result: Record<string, unknown>): NonNullable<PpiResult['modu
         <h4 class="sub-sec">{{ t('web.analysis.mod_enr_title') }}</h4>
         <p class="hint-line">
           {{ t('web.analysis.mod_enr_stats', { total: modules.enr_total }) }}
-          <!-- 完整表走底部"下载产物"清单(模块富集完整结果表)与整包 ZIP;此处不再放就地下载(2026-11-28 单一入口定稿) -->
+          <!-- 完整表走底部"下载产物"清单(模块富集完整结果表)与整包 ZIP;此处不放就地下载(下载入口唯一) -->
         </p>
         <div class="tbl-wrap">
           <table class="tbl">

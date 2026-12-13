@@ -206,7 +206,7 @@ def targets_export(job_id: str, items: str) -> Response:
 
 @router.get("/api/targets/reachability")
 def targets_reachability(drug: str) -> dict:
-    """逐靶点浓度可达性标注(W7 靶点标注列数据源,主页/分析页共用):
+    """逐靶点浓度可达性标注(主页/分析页共用数据源):
     药名 → merged 靶点(缓存优先) → compute_reachability(计算层直读归一化
     缓存,不联网) → {gene: {r_value, tier}} + 药级摘要。
     降级语义与 mount_reachability 同款:归一化缓存未就绪/无靶点 →
@@ -241,7 +241,7 @@ def targets_reachability(drug: str) -> dict:
         genes[str(row.gene)] = {
             "r_value": float(rv) if isinstance(rv, float) and math.isfinite(rv) else None,
             "tier": str(row.tier),
-            # 真因透传(2026-11-25 负责人定稿"按真因拆词"):no_exposure=暴露未知,
+            # 真因透传:no_exposure=暴露未知,
             # no_activity=活性未知;前端据此拆 unknown 档用词,档位仍四档独立
             "unknown_reason": None if ur is None or pd.isna(ur) else str(ur),
         }

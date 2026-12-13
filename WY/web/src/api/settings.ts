@@ -1,4 +1,4 @@
-/** 设置(阶段 3 补全):快照读取、API 环境变量、STRING 版本与 UI 偏好保存,
+/** 设置:快照读取、API 环境变量、STRING 版本与 UI 偏好保存,
  * 端点与 api/settings.py 一一对应。 */
 
 import { json, post } from './http'
@@ -28,7 +28,7 @@ export interface SettingsSnapshot {
   gsea_permutation_num: number
   proximity_n_perm: number
   rwr_null_perms: number
-  /* 分离度协同预测(二期):页面选择器的初始默认值 */
+  /* 分离度协同预测:页面选择器的初始默认值 */
   synergy_top_n: number
   synergy_n_perm: number
   gsea_set_min_size: number

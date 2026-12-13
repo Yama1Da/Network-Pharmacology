@@ -1,17 +1,18 @@
-"""消融对比(二期方案 §4.2,清单 §1.13【本人,产出负责人复核】):
-一致子集 vs 单方法模块作为下游种子,量化"地基加固"的实际增益。
+"""消融对比:一致子集 vs 单方法模块作为下游种子,量化"地基加固"的实际增益。
 
 实验协议(钉死,可复现):
-- 种子变体 S0..S4:S0 = 原始靶点集(基线,一期口径);S1–S3 = 三方法单方法模块;
+- 种子变体 S0..S4:S0 = 原始靶点集(基线);S1–S3 = 三方法单方法模块;
   S4 = 一致子集(被 ≥k 种方法捞入,Borda 共识)。
 - 参考真值 R = DisGeNET curated 高分池 − 当前种子集(留出集:从不进入任何输入
-  ——无泄漏;分层复用 1.8 stratify_pool 同一实现,正分数中位数口径)。
-- 下游 RWR 腿(α/tol/iter 同一期 config):各变体作种子跑 RWR,统计留出真值在
+  ——无泄漏;分层复用 disease_module_benchmark.stratify_pool 同一实现,
+  正分数中位数口径)。
+- 下游 RWR 腿(α/tol/iter 取 config):各变体作种子跑 RWR,统计留出真值在
   top-K 的 Recall(K ∈ 截断集)与命中平均秩——"更好的种子集能否把真关联捞回前排"。
 - 邻近度腿(--drug 给出时):proximity(药物靶点, 变体) 的 z 与经验 p——疾病模块
   越扎实,药物-疾病分离度检验越可信;同 ctx 纯计算版,度匹配零模型。
-- 与 1.8 的分工:1.8 回测"共识扩张能否捞回隐藏疾病基因"(种子集质量,留一法);
-  本脚本量化"更好的种子集对下游检验的实际影响"(下游增益)——前者是根,后者是果。
+- 与 disease_module_benchmark 的分工:那边回测"共识扩张能否捞回隐藏疾病基因"
+  (种子集质量,留一法);本脚本量化"更好的种子集对下游检验的实际影响"
+  (下游增益)——前者是根,后者是果。
 
 输出:ablation_table.csv(变体×指标长表)+ summary.json + ablation_chart.png
 (Recall@K 分组柱状;matplotlib Figure API,图内英文)。全部确定性:RWR/共识/邻近度
@@ -114,7 +115,7 @@ def render_chart(rows, cutoffs, path: str, title_note: str = "") -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Consensus ablation (plan §4.2): consistent subset vs "
+        description="Consensus ablation: consistent subset vs "
                     "single-method modules as downstream seeds")
     ap.add_argument("--disease", required=True,
                     help="disease name (DisGeNET reference pool + default seed "

@@ -49,7 +49,7 @@ export interface InteractomeStatus {
   progress?: JobState['progress']
 }
 
-/* ---- PK-DB 镜像(浓度可达性数据底座,二期):字段与 core.pk_mirror.mirror_status 一一对应 ---- */
+/* ---- PK-DB 镜像(浓度可达性数据底座):字段与 core.pk_mirror.mirror_status 一一对应 ---- */
 export interface PkMirrorStatus {
   built: boolean
   studies?: number
@@ -68,16 +68,16 @@ export interface PkMirrorStatus {
     pk_norm_version: number
     conflicts_total?: number
     conflict_keys?: number
-    /** 争议名台账全量:名字 → {winner_sid, claimants}(PK 卡展开视图) */
+    /** 争议名清单全量:名字 → {winner_sid, claimants}(PK 卡展开视图) */
     conflicts?: Record<string, { winner_sid: string; claimants: string[] }>
   } | null
 }
 
 export const api = {
-  /* ---- 日志(阶段 1):方法在 api/logs.ts,此处展开并入 ---- */
+  /* ---- 日志:方法在 api/logs.ts,此处展开并入 ---- */
   ...logsApi,
 
-  /* ---- 文件集合(阶段 2)+ 来源刷新(管理页):方法在 api/collections.ts,此处展开并入 ---- */
+  /* ---- 文件集合 + 来源刷新(管理页):方法在 api/collections.ts,此处展开并入 ---- */
   ...collectionsApi,
 
   job: (jobId: string): Promise<JobState> =>
@@ -90,20 +90,20 @@ export const api = {
   buildInteractome: (): Promise<{ job_id: string }> =>
     post('/api/interactome/build', {}),
 
-  /* ---- PK-DB 镜像(二期) ---- */
+  /* ---- PK-DB 镜像 ---- */
   pkMirror: (): Promise<PkMirrorStatus> =>
     fetch('/api/pk-mirror').then((r) => json(r)),
 
   buildPkMirror: (force = false): Promise<{ job_id: string }> =>
     post('/api/pk-mirror/build', { force }),
 
-  /* ---- 分离度协同预测(二期):方法在 api/synergy.ts,此处展开并入 ---- */
+  /* ---- 分离度协同预测:方法在 api/synergy.ts,此处展开并入 ---- */
   ...synergyApi,
 
-  /* ---- PPI 分析(阶段 3a)+ 模块一致性:方法在 api/ppi.ts,此处展开并入 ---- */
+  /* ---- PPI 分析 + 模块一致性:方法在 api/ppi.ts,此处展开并入 ---- */
   ...ppiApi,
 
-  /* ---- 主页四库检索(阶段 3 补全):方法在 api/retrieve.ts,此处展开并入 ---- */
+  /* ---- 主页四库检索:方法在 api/retrieve.ts,此处展开并入 ---- */
   ...retrieveApi,
 
   /* ---- 主页页脚统计(本机缓存实数) ---- */
@@ -114,16 +114,16 @@ export const api = {
     pathways: number
   }> => fetch('/api/stats').then((r) => json(r)),
 
-  /* ---- 设置(阶段 3 补全):方法在 api/settings.ts,此处展开并入 ---- */
+  /* ---- 设置:方法在 api/settings.ts,此处展开并入 ---- */
   ...settingsApi,
 
   /* ---- 数据迁移(设置页):方法在 api/transfer.ts,此处展开并入 ---- */
   ...transferApi,
 
-  /* ---- 分子对接(阶段 3b):方法在 api/docking.ts,此处展开并入 ---- */
+  /* ---- 分子对接:方法在 api/docking.ts,此处展开并入 ---- */
   ...dockingApi,
 
-  /* ---- GEO 表达谱 + ML 共识筛选(阶段 3c):方法在 api/ml.ts,此处展开并入 ---- */
+  /* ---- GEO 表达谱 + ML 共识筛选:方法在 api/ml.ts,此处展开并入 ---- */
   ...mlApi
 }
 

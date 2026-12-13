@@ -1,14 +1,14 @@
-/** 主页四库检索(阶段 3 补全)与逐靶点可达性标注(W7):端点与 api/retrieve.py 的
+/** 主页四库检索与逐靶点可达性标注:端点与 api/retrieve.py 的
  * /api/targets/* 一一对应。 */
 
 import { attachmentName, json, post } from './http'
 
-/* 逐靶点可达性标注(W7,2026-11-25):tier 四档独立,"暴露未知"≠"不可达"
- * (方案 §答辩FAQ:过滤可关、默认只标注);reachability=null = 未挂载/缓存未就绪 */
+/* 逐靶点可达性标注:tier 四档独立,"暴露未知"≠"不可达"
+ * (过滤可关、默认只标注);reachability=null = 未挂载/缓存未就绪 */
 export interface ReachGene {
   r_value: number | null
   tier: string
-  /** 真因(2026-11-25 按真因拆词):no_exposure=暴露未知 / no_activity=活性未知 */
+  /** 真因:no_exposure=暴露未知 / no_activity=活性未知 */
   unknown_reason?: string | null
 }
 
@@ -31,7 +31,7 @@ export const retrieveApi = {
   retrieveTargets: (drug: string, disease: string): Promise<{ job_id: string }> =>
     post('/api/targets/retrieve', { drug, disease }),
 
-  /* 逐靶点可达性标注(W7):药名 → {gene: {r_value, tier}} + 药级摘要;
+  /* 逐靶点可达性标注:药名 → {gene: {r_value, tier}} + 药级摘要;
    * reachability=null(缓存未就绪/无靶点)→ 前端不渲染标注列 */
   targetsReachability: (drug: string): Promise<TargetsReachability> =>
     fetch(`/api/targets/reachability?drug=${encodeURIComponent(drug)}`).then((r) => json(r)),

@@ -40,7 +40,7 @@ export function useMlRun(deps: MlRunDeps) {
   const resultData = ref<MlRunResult | null>(null)
   const fallback = ref<{ gse: string; date: string } | null>(null)
   const runJob = useJob((result) => {
-    // 失效钩子(2026-11-28 定稿,原绑总览 onDone):run 才真正下载数据集落盘,
+    // 失效钩子:run 才真正下载数据集落盘,
     // 本地真实状态可能与归档推断有异——完成后作废该 GSE 徽章回灰点重测;
     // 守卫保证 onDone 只在数据上下文未变时触发,gse 即本次 run 的数据集
     const doneGse = String(result?.gse ?? '').trim().toUpperCase()
@@ -83,7 +83,7 @@ export function useMlRun(deps: MlRunDeps) {
   async function run(): Promise<void> {
     if (deps.sourceConflict.value) { deps.flash(t('web.ml.conflict_flash')); return }
     if (deps.localPartial.value) { deps.flash(t('web.ml.partial_flash')); return }
-    // 代际守卫(P0-F 及其备案扩展):发起时捕获 GSE/疾病名/输入方式三重快照,
+    // 代际守卫:发起时捕获 GSE/疾病名/输入方式三重快照,
     // 任一变化即视为数据上下文已变,在途结果作废不落④区(watch 只清展示,
     // 不阻断 onDone 回填——守卫补上这段)
     const g0 = deps.gse.value.trim().toUpperCase()

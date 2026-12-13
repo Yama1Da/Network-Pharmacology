@@ -1,4 +1,4 @@
-/** 分离度协同预测(二期,契约 synergy.v1.3):契约类型与端点,
+/** 分离度协同预测(契约 synergy.v1.3):契约类型与端点,
  * 字段与 core.synergy 一一对应。 */
 
 import { json, post } from './http'
@@ -20,7 +20,7 @@ export interface SynergyProx {
 
 export interface SynergyContract {
   schema: string
-  /** 算法版本戳(config.SYNERGY_BENCH_VERSION;v1.3 增字段),旧 v1.2 归档无此字段 */
+  /** 算法版本戳(config.SYNERGY_BENCH_VERSION);旧归档无此字段 */
   synergy_bench_version?: number
   pair: { drug_a: string; drug_b: string }
   disease: { name: string; n_targets: number; source: string } | null
@@ -41,7 +41,7 @@ export interface SynergyContract {
   geometry_label: 'overlap' | 'separated' | 'tie'
   label_basis: string
   ranks: null
-  /** v1.2 E6 挂载块;null = 未挂载/归一化缓存未就绪/旧 v1.1 归档 */
+  /** 挂载块;null = 未挂载/归一化缓存未就绪/旧归档 */
   reachability: SynergyReachBlock | null
   meta: { computed_at: string; engine: string; run: SynergyRunParams }
 }
@@ -61,7 +61,7 @@ export interface SynergyReachDrug {
     n_cmax_obs: number
     fub_value: number | null
     fub_imputed: boolean | null
-    /** v1.1:非 null = 主 sid 无暴露记录,数据取自该同义兄弟 sid(台账兜底) */
+    /** 非 null = 主 sid 无暴露记录,数据取自该同义兄弟 sid 兜底 */
     synonym_fallback_sid: string | null
   }
   n_targets: number
@@ -69,7 +69,7 @@ export interface SynergyReachDrug {
   detail_file: string | null
 }
 
-/** v1.2 E6 块:sort_key = |z_sep| × min(w_a,w_b);z=None → null + note "z_null"。 */
+/** 挂载块:sort_key = |z_sep| × min(w_a,w_b);z=None → null + note "z_null"。 */
 export interface SynergyReachBlock {
   drug_a: SynergyReachDrug
   drug_b: SynergyReachDrug
@@ -96,7 +96,7 @@ export interface SynergyRunRow {
   s_ab: number | null
   power_limited: boolean | null
   computed_at: string
-  /** v1.2 E6 摘要(旧档/未挂载为 null,前端显示"—") */
+  /** 挂载块摘要(旧档/未挂载为 null,前端显示"—") */
   r_tier_a: string | null
   r_tier_b: string | null
   r_high_conf: boolean | null

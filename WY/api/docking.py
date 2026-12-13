@@ -1,4 +1,4 @@
-"""分子对接(阶段 3b:Molecular_Docking 页)。"""
+"""分子对接(Molecular_Docking 页)。"""
 
 from fastapi import APIRouter
 import os
@@ -21,7 +21,7 @@ from WY.core import docking_session
 router = APIRouter()
 
 
-# 多步向导的无状态 API:会话状态存 core.docking_session(镜像原 dock 会话键),
+# 多步向导的无状态 API:会话状态存 core.docking_session,
 # 每个端点对应一步;网络重的步骤(结构批量检查/受体准备/vina)经 job 提交-轮询。
 # 3D 预览走产物直出:py3Dmol 在服务端渲染为 HTML,前端 iframe 内嵌。
 
@@ -39,7 +39,7 @@ def _embed_centered(html: str) -> str:
 
 @lru_cache(maxsize=256)
 def _pdb_candidates_cached(gene: str, allow_af: bool):
-    """单基因受体候选查询的进程内缓存(原页面 @st.cache_data(ttl=1h) 的等价物)。"""
+    """单基因受体候选查询的进程内缓存。"""
     from WY.core.docking import fetch_receptor_pdb_candidates
 
     return fetch_receptor_pdb_candidates(gene, max_hits=20, allow_alphafold=allow_af)
@@ -53,10 +53,9 @@ def _session(sid: str) -> dict:
 
 
 def _require_registered_name(name: str, base_dir: str) -> None:
-    """ppi/enr 来源名校验(P1-C):拒绝路径分隔符(../、子路径、盘符名)与
-    realpath 逃逸出缓存根的名字。manual-file 分支此前已有 basename+形态校验,
-    本函数把 ppi/enr 两分支拉齐到同一口径;core 侧 read_ppi_dataset 不动——
-    页面/CLI 既有调用方以可信输入使用,收紧入口比放宽校验面更小。"""
+    """ppi/enr 来源名校验:拒绝路径分隔符(../、子路径、盘符名)与
+    realpath 逃逸出缓存根的名字。manual-file 分支另有 basename+形态校验,
+    本函数把 ppi/enr 两分支拉齐到同一口径。"""
     if not name or name != os.path.basename(name):
         raise HTTPException(status_code=400,
                             detail=t("dock.err.name_not_basename"))
@@ -88,7 +87,7 @@ def docking_sources() -> dict:
     for d in ppi_dirs["Directory"].tolist():
         prefix = d[:-5] if d.endswith("_data") else d
         if prefix.startswith("ppi-results/"):
-            # 聚合层前缀(2026-11-18):清单名带 ppi-results/,药病解析与提交给
+            # 聚合层前缀:清单名带 ppi-results/,药病解析与提交给
             # source 校验的 name 都用剥掉后的裸名(校验要求纯文件名)
             prefix = prefix[len("ppi-results/"):]
         # 空壳目录(中断运行遗留、无任何文件)不进选择清单,避免出现 "empty →" 这类无效项
@@ -126,7 +125,7 @@ def _read_manual_meta(dir_name: str) -> dict:
     """读手动基因桶的 analysis_meta.json,返回 {name, n_genes, mtime, genes}。
 
     基因清单由 save_ppi_results 写入(core/ppi.py,manual 前缀桶专属);
-    缺文件/无 genes(旧版桶)返回空 genes,调用方据此跳过。
+    缺文件/无 genes 返回空 genes,调用方据此跳过。
     """
     import json as _json
 
@@ -189,9 +188,8 @@ def docking_source(sid: str, body: DockSourceBody) -> dict:
         # 手动基因对接专属入口:基因列表来自输入框(manual)或历史桶元数据
         # (manual-file,读 analysis_meta.json)。无药病语境,label 只作来源标识,
         # 以 manual 开头 —— ligand 端点据此拦截"按药名查 PubChem"。
-        # 来源模式显式记录(P1-D):防呆判据只看它,不得从 ppi_dir/enr_file
-        # 残留反推;此处顺带清掉对侧来源键(先选 ppi/enr 再切 manual 的会话
-        # 曾因残留绕过盲查防线——防御纵深,判据本身已不依赖它们)
+        # 来源模式显式记录:防呆判据只看它,不得从 ppi_dir/enr_file
+        # 残留反推;此处顺带清掉对侧来源键(防御纵深,判据本身不依赖它们)
         dock["source_mode"] = body.mode
         dock.pop("ppi_dir", None)
         dock.pop("enr_file", None)
@@ -281,14 +279,14 @@ class DockLigandBody(BaseModel):
 @router.post("/api/docking/{sid}/ligand")
 def docking_ligand(sid: str, body: DockLigandBody) -> dict:
     """Step 2 配体获取:PubChem 名/CID → 3D SDF → pdbqt,或 SMILES → 3D → pdbqt。
-    同步端点(线程池执行);失败以 error 字段返回(与原页面分类一致),不抛 500。"""
+    同步端点(线程池执行);失败以 error 字段返回(不抛 500)。"""
     dock = _session(sid)
     from datetime import datetime
 
     from WY.core.docking import (PubChemUnavailable, fetch_ligand_sdf_3d,
                                  prepare_ligand_pdbqt, resolve_cid, smiles_to_sdf_3d)
 
-    # 会话兜底(P0-B):来源上下文在获取期间被切换(另一标签页/竞态)则放弃写入,
+    # 会话兜底:来源上下文在获取期间被切换(另一标签页/竞态)则放弃写入,
     # 不让旧配体落到新上下文会话里(前端代际守卫为主,此为 API 层第二道)
     src_ctx = (dock.get("source_mode"), dock.get("ppi_dir"),
                dock.get("enr_file"), dock.get("label"))
@@ -301,10 +299,10 @@ def docking_ligand(sid: str, body: DockLigandBody) -> dict:
         query = body.query.strip()
         if not query:
             return {"ok": False, "error": t("dock.err.lig_no_source")}
-        # 手动基因会话无药名语境:按名称盲查必然是"把来源标识当药名"的误用
-        #(曾把 "manual" 直接送进 PubChem 报"查无化合物");CID 直查(纯数字)放行。
-        # 判据 = 会话由手动入口建立(显式 source_mode,P1-D:不从 ppi_dir/enr_file
-        # 残留反推——先选 ppi 再切 manual 的会话曾绕过本防线)
+        # 手动基因会话无药名语境:按名称盲查必然是"把来源标识当药名"的误用;
+        # CID 直查(纯数字)放行。
+        # 判据 = 会话由手动入口建立(显式 source_mode,不从 ppi_dir/enr_file
+        # 残留反推)
         is_manual_session = (dock.get("source_mode") in ("manual", "manual-file")
                              and bool(dock.get("genes")))
         if is_manual_session and not query.isdigit():
@@ -375,7 +373,7 @@ def docking_receptor_candidates(sid: str, body: DockReceptorQueryBody) -> dict:
     dock = _session(sid)
     if body.gene not in (dock.get("genes") or []):
         raise HTTPException(status_code=400, detail=f"gene {body.gene} not in confirmed genes")
-    # 换基因:失效下游(与原页面一致)。必须在检索前落地——检索失败(断网/RCSB
+    # 换基因:失效下游。必须在检索前落地——检索失败(断网/RCSB
     # 抖动)时基因也要切过去,否则上传/准备的 stale 守卫仍对着旧基因,报错文案
     # 会变成莫名其妙的「基因已切换为旧值」;前端下拉框展示与此处写值保持一致
     if dock.get("gene") != body.gene:
@@ -413,7 +411,7 @@ def docking_receptor_prepare(sid: str, body: DockReceptorPrepareBody) -> dict:
                                      prepare_receptor_pdbqt)
 
         progress(fraction=0.2, text=t("dock.prog.receptor_download"))
-        # 会话兜底(P0-B):提交与写回之间基因被换(另一标签页/竞态)则放弃写入,
+        # 会话兜底:提交与写回之间基因被换(另一标签页/竞态)则放弃写入,
         # 结果带 stale 标记,不污染新基因的会话(前端代际守卫为主,此为第二道)
         if dock.get("gene") != body.gene:
             return {"stale": True, "ok": False,
@@ -430,7 +428,7 @@ def docking_receptor_prepare(sid: str, body: DockReceptorPrepareBody) -> dict:
             return {"stale": True, "ok": False,
                     "error": t("dock.stale.gene_receptor", gene=dock.get('gene'))}
         rec_pdbqt = prepare_receptor_pdbqt(pdb_path)
-        # 检查③(2026-11-10 残余窗口封堵):obabel 转换最长 OBABEL_TIMEOUT=120s,
+        # obabel 转换最长 OBABEL_TIMEOUT=120s,
         # 这段窗口内基因同样可能被换——转换完成、写回会话前最后核一道,并把全部
         # 会话写入移到该检查之后,杜绝「新基因会话挂旧基因受体」的混合状态
         if dock.get("gene") != body.gene:
@@ -514,7 +512,7 @@ async def docking_receptor_upload(sid: str, request: Request,
         from WY.core.docking import prepare_receptor_pdbqt
 
         progress(fraction=0.3, text=t("dock.prog.receptor_pdbqt"))
-        # 会话兜底(P0-B):提交与写回之间基因被换(另一标签页/竞态)则放弃写入,
+        # 会话兜底:提交与写回之间基因被换(另一标签页/竞态)则放弃写入,
         # 与 receptor/prepare 同款判据;转换是唯一长操作,前后各核一道
         if dock.get("gene") != gene:
             return {"stale": True, "ok": False,
@@ -636,7 +634,7 @@ def docking_run(sid: str, body: DockRunBody) -> dict:
         progress(fraction=0.9, text=t("dock.prog.parse_poses"))
         poses = split_vina(out_pdbqt, out_dir=os.path.dirname(out_pdbqt))
         scores = parse_vina_scores(out_pdbqt)
-        # 新一轮对接:清掉上一轮残留(与原页面一致)
+        # 新一轮对接:清掉上一轮残留
         for _k in ("pose_sel", "conclusion", "result_dir", "starred"):
             dock.pop(_k, None)
         dock["result"] = {"log_tail": (proc.stdout or "")[-1500:], "out": out_pdbqt,

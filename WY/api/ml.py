@@ -1,4 +1,4 @@
-"""GEO 表达谱 + ML 共识筛选(阶段 3c:Expression_ML_Screening + 结果管理)。"""
+"""GEO 表达谱 + ML 共识筛选(Expression_ML_Screening + 结果管理)。"""
 
 from fastapi import APIRouter
 import logging
@@ -117,8 +117,7 @@ def _probe_one(gse: str, platform: str = "", type_: str = "") -> dict:
         out["err"] = str(exc)
         # 404 = series matrix 不存在:元数据型提交(RNA-seq 常态)或提交者未提供。
         # 这是确定性事实而非探测失败 —— 与"小体积空表"同路径体检 counts,
-        # 给出绿/红结论,不留灰态(2026-11-07 GSE250283 实测:404+注释缺失
-        # 却亮灰"待运行时确认",用户被迫跑完总览才知道不可用)
+        # 给出绿/红结论,不留灰态。
         if "404" in str(exc) or "Not Found" in str(exc):
             out["assess"] = _empty_matrix_assess(gse)
     if type_.strip() == "芯片" and platform.strip():
@@ -280,7 +279,7 @@ class MlRankedBody(BaseModel):
 
 @router.post("/api/ml/ranked")
 def ml_ranked(body: MlRankedBody) -> dict:
-    """平台排序 CSV 候选(按疾病上下文与药物过滤,规则与原页面一致)。"""
+    """平台排序 CSV 候选(按疾病上下文与药物过滤)。"""
     from WY.core.ppi import base_disease_of, list_ranked_csv_candidates
 
     ranked = list_ranked_csv_candidates()
@@ -401,7 +400,7 @@ def ml_job_status() -> dict:
 
 @router.get("/api/ml/history")
 def ml_history() -> dict:
-    """最近 3 次 run 的摘要(原页面历史区)。"""
+    """最近 3 次 run 的摘要。"""
     from WY.core.ml_results import list_ml_runs
 
     runs = []
@@ -460,8 +459,8 @@ def ml_runs_zip(body: MlRunsBody) -> Response:
     try:
         data = zip_ml_runs(body.paths)
     except ValueError as exc:
-        # 登记根外/非 run 目录一律视为请求错误,400 带被拒路径明细(P1-B;
-        # 与 delete 的"跳过+warning"语义不同:zip 的调用方是前端勾选列表)
+        # 登记根外/非 run 目录一律视为请求错误,400 带被拒路径明细
+        # (与 delete 的"跳过+warning"语义不同:zip 的调用方是前端勾选列表)
         raise HTTPException(status_code=400, detail=str(exc))
     return _zip_response(data, "ML_runs.zip")
 

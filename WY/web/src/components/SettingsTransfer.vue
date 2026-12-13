@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 数据迁移(设置页底部的导出/导入独立操作区,从 SettingsView 切出):
+/** 数据迁移(设置页底部的导出/导入独立操作区):
  * 导出走 job 打包后浏览器下载;导入两段式:上传解包预览 → 逐条决策 → 落盘。
  * 密钥绝不进包:导出内容只有结果目录与 ui_settings.json(白名单设置,无密钥)。
  * 与宿主的接口:flash 顶栏提示、reload 全量刷新快照、ui-settings 导入后经
@@ -32,7 +32,7 @@ const SCOPE_DEFS: { key: ScopeKey; label: string }[] = [
   { key: 'ui_settings', label: 'web.transfer.scope_settings' },
   { key: 'query_history', label: 'web.transfer.scope_query_history' }
 ]
-// 旧版包遗留 kind(analysis)不在表内,导入预览类型列按 ?? 兜底显示原词
+// 表外 kind(如早期导出包遗留的 analysis)不在表内,导入预览类型列按 ?? 兜底显示原词
 const KIND_LABEL: Record<string, string> = Object.fromEntries(
   SCOPE_DEFS.map((s) => [s.key, s.label])
 )

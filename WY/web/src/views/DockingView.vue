@@ -1,8 +1,8 @@
 <script setup lang="ts">
-/** 分子对接(阶段 3b,Molecular_Docking 的 TS 迁移):六步向导。
+/** 分子对接:六步向导。
  * 会话状态存服务端(core.docking_session),前端持 sid;网络重步骤走 job 轮询;
  * 3D 预览为服务端 py3Dmol 渲染的 HTML,iframe 内嵌。
- * Phase 4 拆分后壳层只管:会话与 sid、Step 2 配体、Step 5 运行、跨步共享状态
+ * 壳层只管:会话与 sid、Step 2 配体、Step 5 运行、跨步共享状态
  * (s1/receptor/box/poseSel/dockState)、两个 reset 编排器与 busyLock 聚合;
  * Step 1/3/4/6 各为 DockingSourcePanel/ReceptorPanel/BoxPanel/ResultPanel,
  * 经 v-model(receptor/box/poseSel)+ 事件 + expose(clear/busy/gene/桥接位)接线。 */
@@ -47,7 +47,7 @@ const isManualSession = computed(() => !!srcPanel.value?.manualSession)
 const genes = computed<string[]>(() => structResult.value?.genes ?? s1.value?.candidates ?? [])
 
 /** 来源就绪(标准来源选择 autoLigand=true / 手动基因提交 false):写 s1、清下游;
- * 标准路径再自动获取配体(镜像 Streamlit:识别到药物名后自动 PubChem 一次,
+ * 标准路径再自动获取配体(识别到药物名后自动 PubChem 一次,
  * 失败可手动改后重试;手动路径不动已填的查询串)。 */
 function onSourcePicked(p: DockingSourceSummary & { autoLigand: boolean }): void {
   s1.value = { drug: p.drug, disease: p.disease, hub: p.hub, enr: p.enr, candidates: p.candidates }
@@ -72,7 +72,7 @@ function onStructChecked(r: DockingStructCheck): void {
 }
 
 /** 数据源变更后清空前端本地的下游视图状态(服务端会话已由端点同步失效)。
- * 组件化后各步组件 expose clear(),壳层只编排顺序、不再直接摸子组件状态。 */
+ * 各步组件 expose clear(),壳层只编排顺序、不直接摸子组件状态。 */
 function resetDownstream(): void {
   ligStale.value = false
   lig.value = null
@@ -95,7 +95,7 @@ const ligStale = ref(false)
 
 async function fetchLigand(): Promise<void> {
   sid.value = await ensureSession()
-  // 代际守卫(P0-B):发起时捕获来源上下文快照,期间切换则丢弃,防旧配体写回
+  // 代际守卫:发起时捕获来源上下文快照,期间切换则丢弃,防旧配体写回
   // 新上下文(来源状态在 DockingSourcePanel 内,经 expose 的 ligCtx 取签名)
   const ctx0 = srcPanel.value?.ligCtx ?? ''
   ligStale.value = false
@@ -154,7 +154,7 @@ const dockState = ref<{ result: { log_tail: string; scores: Row[] } } | null>(nu
 const canRun = computed(() => !!(
   lig.value?.ok && receptor.value && box.value))
 
-// 任一步骤 job 或配体获取进行中,锁住来源/基因切换入口(P0-B):
+// 任一步骤 job 或配体获取进行中,锁住来源/基因切换入口:
 // 中途换来源/基因会让在途结果落到新上下文,拼出「新来源 + 旧配体/旧受体」组合
 // (结构筛选/受体制备的 busy 分属来源/受体面板,经 expose 聚合)
 const busyLock = computed(() =>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 协同分析结果页(二期,独立管理页):synergy-results 归档清单 · 行级摘要 ·
+/** 协同分析结果页(独立管理页):synergy-results 归档清单 · 行级摘要 ·
  * 详情渲染(复用 SynergyResultPanel)· 单跑/批量 ZIP · 删除(两段确认)·
  * 「复现此运行」回填协同预测页表单。数据层在 core.synergy(results_root 等)。 */
 import { computed, onMounted, ref } from 'vue'
@@ -55,7 +55,7 @@ const runsFiltered = computed(() => {
 })
 
 const { page: runsPage, paged: runsPaged, nPages: runsNPages, goto: runsGoto } =
-  usePager<SynergyRunRow>(() => runsFiltered.value, 4)   // 详情可展开,每页 4 条(2026-11-18 用户定)
+  usePager<SynergyRunRow>(() => runsFiltered.value, 4)   // 详情可展开,每页 4 条
 
 async function showDetail(row: SynergyRunRow): Promise<void> {
   if (detailRun.value === row.run) {
@@ -148,8 +148,8 @@ const labelOf = (row: SynergyRunRow): string => {
   return m[row.geometry_label] ?? row.geometry_label
 }
 
-/* v1.2 E6 分档短词(四档独立,未知≠不可达;旧档/未挂载显示 —);
- * unknown 按真因拆词(2026-11-25):no_exposure=暴露未知,no_activity=活性未知 */
+/* 分档短词(四档独立,未知≠不可达;旧档/未挂载显示 —);
+ * unknown 按真因拆词:no_exposure=暴露未知,no_activity=活性未知 */
 const tierShort = (tier: string | null, reason?: string | null): string => {
   if (tier === 'unknown' && reason === 'no_activity') return t('web.reach.tier_no_activity')
   const m: Record<string, string> = {

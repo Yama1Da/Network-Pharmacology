@@ -1,9 +1,7 @@
-"""后端中文文案表:仅收后端 t() 在用的错误提示/进度文案(2026-11 A 方案起
-含全部任务进度/错误人言,serve 跟随 UI_LANG 取词)。
+"""后端中文文案表:仅收后端 t() 在用的错误提示/进度文案(含全部任务进度/
+错误人言,serve 跟随 UI_LANG 取词)。
 TS 前端文案(含顶栏导航 web.nav.*)在../translations_web_zh.py(web.* 命名
-空间,经 tools/export_i18n_json.py 导出为 web/src/locales/*.json);
-2026-11-18 死键清理删除 Streamlit 时代遗留的 620 个无引用键(原 640 键),
-同日前端导航改用 web.nav.* 后移除 app.btn_*/app.popover_* 复用键。"""
+空间,经 tools/export_i18n_json.py 导出为 web/src/locales/*.json)。"""
 
 TEXT_ZH: dict[str, str] = {
     # 富集文件友好名称中的 GSEA 侧别标签
@@ -15,9 +13,9 @@ TEXT_ZH: dict[str, str] = {
     "mgmt.prog.sources": "正在更新来源文件（{done}/{total}）… 刚完成：{latest}",
     "mgmt.prog.merged": "正在重建整合文件（{done}/{total}）…",
     "mgmt.prog.done": "全部文件已处理",
-    # 任务进度文案(api 层 job 进度,2026-11 A 方案收编:原为各任务体硬编码中文;
-    # serve 跟随 UI_LANG 取词,CLI 不产出人言。双语占位符必须一一对应,改文案
-    # 时两处同步,缺失/错配由 tests/test_i18n_progress.py 兜底)
+    # 任务进度文案(api 层 job 进度;serve 跟随 UI_LANG 取词,CLI 不产出人言。
+    # 双语占位符必须一一对应,改文案时两处同步,缺失/错配由
+    # tests/test_i18n_progress.py 兜底)
     "dock.prog.rcsb_batch": "RCSB 批量检索中…",
     "dock.prog.receptor_download": "下载受体结构…",
     "dock.prog.receptor_pdbqt": "受体转 pdbqt…",
@@ -55,8 +53,8 @@ TEXT_ZH: dict[str, str] = {
     "dock.err_invalid_smiles": "无效 SMILES：{s}",
     "dock.err_rdkit_3d": "RDKit 3D 构象生成失败",
     "dock.err_mode_range": "mode {mode} 超出范围（共 {n} 个）",
-    # 对接页错误文案(api/docking.py 的 HTTP detail 与任务 error 值,2026-11 收编:
-    # 原为字面量,与 A 方案同源;serve 跟随 UI_LANG)
+    # 对接页错误文案(api/docking.py 的 HTTP detail 与任务 error 值;
+    # serve 跟随 UI_LANG)
     "dock.err.name_not_basename": "name 必须为缓存目录下的纯文件名(不含路径分隔符)",
     "dock.err.name_escapes": "name 逃逸出缓存目录",
     "dock.err.meta_no_genes": "{safe}: analysis_meta.json 无基因清单(旧版桶)",

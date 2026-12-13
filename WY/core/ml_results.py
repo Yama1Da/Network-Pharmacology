@@ -1,4 +1,4 @@
-"""ML screen 结果目录的管理数据层(方案 §10 增补:结果保留语义与结果管理页)。
+"""ML screen 结果目录的管理数据层(结果保留语义与结果管理页)。
 
 历史 run 目录只增不减(每次运行一个 <tag>_<时间戳> 目录),本模块是治理能力的
 唯一数据出口 —— 结果管理页面只做渲染与调用,不自带文件逻辑;前端(已为 TS)以本模块
@@ -107,7 +107,7 @@ def _validate_run_paths(paths: list[str],
     """run 目录的双重校验(登记根包含 + summary.json 存在),返回 (合法, 被拒)。
     delete 对被拒"跳过+warning"(治理页勾选容错),zip 对被拒整单拒绝(调用方
     是前端勾选列表,非法即请求错误,api 层转 400 带明细)——两种语义共用同一份
-    校验口径(2026-11 P1-B,原 zip 漏配该校验,任意目录可整树打包下载)。"""
+    校验口径,调用方不得绕开本函数自行判定路径合法性。"""
     registered = [os.path.abspath(r) for r in (roots or _roots())]
     ok: list[str] = []
     rejected: list[str] = []
@@ -142,7 +142,7 @@ def delete_ml_runs(paths: list[str], roots: list[str] | None = None) -> list[str
 def zip_ml_runs(paths: list[str]) -> bytes:
     """把一个/多个 run 目录打包为 zip 字节;单个用 make_dir_zip,多个用 make_dirs_zip
     (zip 内以目录名为一层文件夹)。
-    路径经 _validate_run_paths 双重校验(2026-11 P1-B):任一路径不在已登记
+    路径经 _validate_run_paths 双重校验:任一路径不在已登记
     结果根下或缺 summary.json 即抛 ValueError(由 api 层转 400 带明细),
     绝不打包未知目录。"""
     from .files import make_dir_zip, make_dirs_zip
@@ -159,7 +159,7 @@ def zip_ml_runs(paths: list[str]) -> bytes:
 
 def cleanup_keep_per_gse(keep: int | None = None,
                          roots: list[str] | None = None) -> list[str]:
-    """写侧自动清理(方案 §10 增补):同一 tag 只保留最近 keep 份,其余删除。
+    """写侧自动清理:同一 tag 只保留最近 keep 份,其余删除。
 
     语义边界:按新近度计数、与时间无关(今天连跑 keep+1 次,第 1 份也会被删);
     跨 tag 的总量永不自动清 —— 不同数据集的结果是实验记录,治理走管理页手动勾选。

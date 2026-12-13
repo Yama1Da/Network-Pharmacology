@@ -1,10 +1,11 @@
 """GEO 数据获取模块:E-utilities 检索 + series matrix 下载与自解析。
 
-第 0 步前置检查结论:GEOparse 2.0.4 的下载器跨境不稳定(FTP 拉全量 SOFT、
-大小校验失败),filepath 解析 series matrix 取不到数据表 —— 故本模块不用
-GEOparse,采用 requests 下载(重试 + gzip 完整性校验 + 永久缓存)+ 自行解析。
+不用 GEOparse:其下载器跨境不稳定(FTP 拉全量 SOFT、
+大小校验失败),filepath 解析 series matrix 取不到数据表
+—— 故本模块不用 GEOparse,采用 requests 下载(重试 + gzip 完整性校验 +
+永久缓存)+ 自行解析。
 
-设计要点(实施方案 §4.1/§4.2):
+设计要点:
 - GEO 是归档库:series matrix 一经发布不可变,文件层永久缓存(存在即命中,
   仅 force_refresh 重下);检索结果走 HTTP 缓存会话(24h TTL);
 - 失败语义:响亮报错并给出路 —— 下载重试耗尽后,本地有旧缓存则降级沿用并
@@ -33,7 +34,7 @@ _EXPRESSION_FILTERS = (
     '("expression profiling by array"[Filter] OR '
     '"expression profiling by high throughput sequencing"[Filter])'
 )
-# 样本来源启发式关键词(方案 §4.1「样本来源」标注):本平台湿实验全为细胞模型,
+# 样本来源启发式关键词(「样本来源」标注用):本平台湿实验全为细胞模型,
 # 组织来源数据的表达证据迁移有折扣,检索表与 shortlist(evidence_scope)共用同一判定
 _CELL_LINE_KEYWORDS = (
     "cell line", "cell lines", "cells in vitro", "hepg2", "hela",
@@ -46,8 +47,8 @@ _TISSUE_KEYWORDS = (
 def sample_source_label(*texts: str) -> str:
     """标题/摘要 → 样本来源三值标注:细胞系/组织/未标注(关键词启发式,非保证)。
 
-    检索表(possible_cellline 列)与 screen 链(shortlist 的 evidence_scope 列,
-    方案 §4.3)共用此判定,保证两处口径一致;同时命中时细胞系优先。
+    检索表(possible_cellline 列)与 screen 链(shortlist 的 evidence_scope 列)
+    共用此判定,保证两处口径一致;同时命中时细胞系优先。
     """
     text = " ".join(str(t) for t in texts if t).lower()
     if any(k in text for k in _CELL_LINE_KEYWORDS):
@@ -126,7 +127,7 @@ class GeoDataset:
     table: pd.DataFrame
     gpl: str = ""
     issues: list = field(default_factory=list)
-    # 本次文件为「下载耗尽后降级沿用的旧缓存」时置 True(方案失效场景②):
+    # 本次文件为「下载耗尽后降级沿用的旧缓存」时置 True:
     # 降级不能只进日志,CLI/页面据此向用户打旧数据警告
     cache_fallback: bool = False
     cache_date: str = ""   # series matrix 文件的最后修改时间(降级警告中展示)
@@ -142,7 +143,7 @@ def search_geo_datasets(disease: str, organism: str = "Homo sapiens",
     列:gse/title/n_samples/platform/type(芯片/测序)/symbol_level(行标识粒度
     提示,启发式)/possible_cellline(启发式标注)/link。
     - type/symbol_level 来自 esummary 的 gdstype:探针级数据集首跑要多下 GPL
-      注释表(+几分钟),检索阶段标出让用户建议优先选「多为基因级」(方案 §2);
+      注释表(+几分钟),检索阶段标出让用户建议优先选「多为基因级」;
     - possible_cellline 由标题/摘要关键词启发式判定(sample_source_label,
       与 shortlist 的 evidence_scope 同一判定):本平台湿实验为细胞模型,
       组织来源数据的表达证据迁移有折扣,检索阶段即需可见。
@@ -220,7 +221,7 @@ def _geo_cache_path(gse: str) -> str:
 
 
 def _gzip_intact(path: str) -> bool:
-    """gzip 完整性全量校验(第 0 步 GEOparse 的翻车点:截断文件必须视为失败)。
+    """gzip 完整性全量校验(截断文件必须视为失败)。
     除 I/O 错误外,两类数据损坏也必须按"不完整"处理而非异常炸穿调用方:
     截断流抛 EOFError、损坏的 deflate 数据体抛 zlib.error(均非 OSError 子类)。"""
     try:
@@ -233,7 +234,7 @@ def _gzip_intact(path: str) -> bool:
 
 
 def _read_lock_pid(lock: str) -> int | None:
-    """读锁文件里记录的持有者 PID;空锁(旧版/写 PID 前被杀)返回 None。"""
+    """读锁文件里记录的持有者 PID;空锁(写 PID 前被杀等遗留)返回 None。"""
     try:
         with open(lock, "r", encoding="ascii", errors="ignore") as f:
             content = f.read().strip()
@@ -271,7 +272,7 @@ def acquire_download_lock(dest: str) -> bool:
     (两个线程交错写同一 .part 会产出坏文件)。接管判定按序:
     ① 成品文件已完整 → 直接用缓存(返回 False),顺手清掉遗留锁;
     ② 持有者进程已死(运行被强杀/崩溃的典型遗留)→ 立即接管;
-    ③ PID 不可读(旧版空锁)或进程仍在但锁龄超过全部重试窗口 → 兜底接管
+    ③ PID 不可读(空锁)或进程仍在但锁龄超过全部重试窗口 → 兜底接管
       (兜底窗口必须覆盖最慢的正常下载,故为 超时×重试+余量)。
     """
     config = _config()
@@ -384,7 +385,7 @@ def _download_one_pass(url: str, dest: str, config) -> None:
     else:
         # 均匀切段;段文件名编码布局(连接数×总长×段号):改并发数或换文件后
         # 旧布局段文件自动作废 —— 若复用旧段,`have >= want` 会把字节范围错位
-        # 的段误判为已完成,拼装总数对不上且重试永远修不好(审查 BUG-13)
+        # 的段误判为已完成,拼装总数对不上且重试永远修不好
         seg_paths = [f"{dest}.p{n_conn}x{total}.{i}" for i in range(n_conn)]
         bounds = []
         step = total // n_conn
@@ -405,9 +406,9 @@ def _download_one_pass(url: str, dest: str, config) -> None:
                 with open(sp, "rb") as f:
                     shutil.copyfileobj(f, out, 1 << 20)
         # 清掉本布局段文件与历史遗留的其他布局段残留(段文件名形如 .p4x6708161.0,
-        # 以 .p<数字> 开头)。曾用 ".p*" 连刚装配的 .part 一并误删 —— gzip 校验变成
-        # "文件不存在"必失败(报错却显示"损坏"),段文件也已清空,每次重试都从零
-        # 整下(审查 BUG-14)
+        # 以 .p<数字> 开头)。模式必须用 ".p[0-9]*" 而非 ".p*" —— 后者连刚装配的
+        # .part 一并误删,gzip 校验变成"文件不存在"必失败(报错却显示"损坏"),
+        # 段文件也已清空,每次重试都从零整下
         for leftover in glob.glob(glob.escape(dest) + ".p[0-9]*"):
             try:
                 os.remove(leftover)
@@ -424,13 +425,12 @@ def download_geo_file(url: str, dest: str) -> bool:
     并发锁 + 分段并发 + 断点续传 + 双重校验。
 
     锁防同文件并发写坏 .part;分段并发把跨境对 NCBI 单连接的限速聚合起来
-    (方案 §4.1 原定"不做下载并发",实测单连接被压到个位数 KB/s、8.5MB 爬
-    16 分钟后修订;E-utilities 的 3 req/s 限流只约束检索接口,不约束文件服
-    务器,单文件 4 连接在 NCBI 容忍范围内)。每段独立落盘,断流 90s 即判,
-    重试只补缺段;耗尽后本地有旧缓存则降级沿用。
+    (单连接实测被压到个位数 KB/s;E-utilities 的 3 req/s 限流只约束检索接
+    口,不约束文件服务器,单文件 4 连接在 NCBI 容忍范围内)。每段独立落盘,
+    断流 90s 即判,重试只补缺段;耗尽后本地有旧缓存则降级沿用。
 
     返回 True=本次拿到新文件(或并发另一请求已完成下载);False=重试耗尽后
-    降级沿用了本地旧缓存 —— 调用方必须向用户暴露该情况(方案失效场景②),
+    降级沿用了本地旧缓存 —— 调用方必须向用户暴露该情况,
     不得静默。
     """
     config = _config()
@@ -472,7 +472,7 @@ def fetch_geo_series_matrix(gse: str, force_refresh: bool = False) -> tuple[str,
     return path, fell_back
 
 
-# ---------------- 自解析(第 0 步验证的备选路线,现为正式路线) ----------------
+# ---------------- 自解析 ----------------
 
 
 def _split_tsv(line: str) -> list[str]:
@@ -485,7 +485,7 @@ def parse_series_matrix(path: str) -> GeoDataset:
     """解析 series matrix:元数据键值 + 样本注释(逐样本取值)+ 数据表。
 
     空矩阵(元数据型提交/超级系列)不清真地返回空表,而是记入 issues 并由
-    调用方决定报错 —— 防住第 0 步实际踩到的 GSE84465 型数据集。
+    调用方决定报错 —— 防住 GSE84465 型数据集(元数据型提交)。
     """
     gse = os.path.basename(path).split("_")[0]
     meta: dict = {}
@@ -575,7 +575,7 @@ def fetch_geo_dataset(gse: str, force_refresh: bool = False) -> GeoDataset:
     """下载(或命中缓存)+ 解析,一步到位。
 
     下载耗尽降级沿用旧缓存时,在产物上打 cache_fallback 标并记缓存日期
-    (方案失效场景②:CLI 打印警告、页面显示黄色警告条 + 强制更新按钮)。
+    (CLI 打印警告、页面显示黄色警告条 + 强制更新按钮)。
     """
     path, fell_back = fetch_geo_series_matrix(gse, force_refresh=force_refresh)
     ds = parse_series_matrix(path)
@@ -586,7 +586,7 @@ def fetch_geo_dataset(gse: str, force_refresh: bool = False) -> GeoDataset:
     return ds
 
 
-# ---------------- 补充文件:raw counts 定位与下载(二期 pyDESeq2 输入) ----------------
+# ---------------- 补充文件:raw counts 定位与下载(pyDESeq2 输入) ----------------
 
 
 def list_gse_supplementary(gse: str) -> list[dict]:
@@ -610,7 +610,7 @@ def list_gse_supplementary(gse: str) -> list[dict]:
 
 # counts 候选打分:命中 count/raw 加分;processed/tpm/fpkm/tar 等一票否决。
 # 扩展名只认 .gz 变体 —— download_geo_file 强制 gzip 完整性校验,纯文本候选
-# 必然死在校验上,报错还误导(审查 BUG-15)
+# 必然死在校验上,报错还误导
 _COUNTS_SCORE_DENY = ("processed", "tpm", "fpkm", "cpm", "normalized", "norm",
                       ".xls", ".xlsx", ".tar", "irregular", "metadata",
                       "series_matrix")
@@ -642,13 +642,12 @@ def has_counts_supplement(gse: str) -> bool:
 
 
 def fetch_gse_count_matrix(gse: str, prefer: str | None = None) -> dict:
-    """定位并下载 GSE 的 raw counts 矩阵(pyDESeq2 输入,方案二期)。
+    """定位并下载 GSE 的 raw counts 矩阵(pyDESeq2 输入)。
 
-    策略: **本地缓存优先**(此前成功下载过的直接复用,suppl 索引页瞬时不通
+    策略: **本地缓存优先**(成功下载过的直接复用,suppl 索引页瞬时不通
     不影响重跑)→ 未命中则 列举 suppl → 文件名打分选候选 → download_geo_file
     分段下载 + 永久缓存 → 解析为 基因×样本 整数矩阵。只支持"单文件矩阵"形态;
-    逐样本文件打包在 _RAW.tar 里的数据集本版不支持(会明确报错,解析 tar 属
-    后续增强)。
+    逐样本文件打包在 _RAW.tar 里的数据集不支持(会明确报错)。
 
     返回 {counts: DataFrame(基因×样本, 整数), source_file: str, candidates: [...]}。
     无候选 / 校验不过 → 响亮报错并列出看到了什么文件,不猜测。
@@ -660,8 +659,8 @@ def fetch_gse_count_matrix(gse: str, prefer: str | None = None) -> dict:
     candidates: list[str] = []
     chosen = None
 
-    # 1) 缓存优先(审查 BUG-18):索引页是真实 HTTP,瞬时不可达不该挡住已缓存
-    #    数据集的重跑;GSE 绑定命名(BUG-16)让按前缀找回成为可能。
+    # 1) 缓存优先:索引页是真实 HTTP,瞬时不可达不该挡住已缓存
+    #    数据集的重跑;GSE 绑定命名让按前缀找回成为可能。
     #    metadata 文件(样本元数据,非表达矩阵)排除在外
     cached = [f for f in (os.listdir(d_cache) if os.path.isdir(d_cache) else [])
               if f.startswith(f"{gse}_") and _score_counts_candidate(f) > 0]
@@ -696,11 +695,11 @@ def fetch_gse_count_matrix(gse: str, prefer: str | None = None) -> dict:
                 "打包在 _RAW.tar 中(本版不支持)。请换数据集,或手动解包后用本地矩阵模式。")
 
     # 缓存文件名必须绑定 GSE:提交者未必给文件带 GSE 前缀(如 counts.txt.gz),
-    # 裸名会让两个数据集在共享缓存目录里互相覆盖、静默拿错数据(审查 BUG-16)
+    # 裸名会让两个数据集在共享缓存目录里互相覆盖、静默拿错数据
     dest_name = chosen if chosen.upper().startswith(gse) else f"{gse}_{chosen}"
     dest = os.path.join(d_cache, dest_name)
     # 缓存命中快路径:download_geo_file 没有目的地存在性检查(成功装配后段文件
-    # 已清理,重跑会从零整下 —— GSE239512 实测一次 105s,审查 BUG-17)
+    # 已清理,重跑会从零整下 —— GSE239512 实测一次 105s)
     if os.path.isfile(dest) and _gzip_intact(dest):
         logging.info("counts 文件缓存命中: %s", dest)
     else:
@@ -714,7 +713,7 @@ def fetch_gse_count_matrix(gse: str, prefer: str | None = None) -> dict:
                    if not pd.api.types.is_numeric_dtype(df[c])]
     if non_numeric:
         # 基因注释类字符串列丢弃是预期;但样本列若混入脏值会整列变字符串,
-        # 静默丢样本不可接受 —— 至少留痕(审查 BUG-16 伴随修复)
+        # 静默丢样本不可接受 —— 至少留痕
         logging.warning("counts 文件含非数值列(已丢弃): %s", non_numeric[:8])
         df = df.select_dtypes(include=[np.number])
     if df.empty:
@@ -795,7 +794,7 @@ def group_fields_overview(ds: GeoDataset) -> pd.DataFrame:
 def assign_groups(ds: GeoDataset, case_pattern: str, control_pattern: str) -> pd.Series:
     """按正则把样本分为 case(1)/control(0);匹配对象为样本注释全文。
 
-    四道硬边界(实施方案 §2 + 评审补充,缺一不可):
+    四道硬边界(缺一不可):
     - case/control 各自匹配 0 个样本 → 报错(正则写错);
     - 任一 pattern 匹配全部样本 → 报错(没有对照/病例组);
     - 两 pattern 命中集合重叠 → 报错(标签方向歧义);
@@ -836,7 +835,7 @@ def assign_groups(ds: GeoDataset, case_pattern: str, control_pattern: str) -> pd
     if dropped:
         logging.info("分组:丢弃未命中任何 pattern 的样本 %d 个", dropped)
     # 只保留命中任一 pattern 的样本 —— 未命中的"丢弃"必须真正从标签中剔除,
-    # 否则会被默认值 0 误标为对照,污染对照组(2026-10-19 M1 审查发现并修复)
+    # 否则会被默认值 0 误标为对照,污染对照组
     labels = pd.Series(0, index=text.index[case_hit | ctrl_hit], dtype=int)
     labels[text.index[case_hit]] = 1
     return labels

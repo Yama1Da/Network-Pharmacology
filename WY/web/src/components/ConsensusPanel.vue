@@ -1,11 +1,11 @@
 <script setup lang="ts">
-/** 疾病模块多方法一致性面板(二期方案 §4.4,模块C):RWR/DIAMOnD/近邻扩张
+/** 疾病模块多方法一致性面板:RWR/DIAMOnD/近邻扩张
  * 三方法同一输入、各自新增 K 个基因,Borda 平均秩共识,被 ≥k 法捞入标记一致。
  * 静态 import(不懒加载):本地服务下懒加载只引入首开请求瀑布,抽组件的目的
  * 是 AnalysisView 瘦身(1056 行)而非省 bundle。
- * 规模口径 = 新增数 K(2026-12-13):模块规模 = 落在互作组内的种子数 + K,与种子数
- * 无关。此前的模块总规模 N(上限 300)下,靶点数 ≥ 300 的疾病三方法零扩张、
- * 一致子集即种子本身(本机 20 个疾病缓存里 16 个踩中)。
+ * 规模口径 = 新增数 K:模块规模 = 落在互作组内的种子数 + K,与种子数
+ * 无关。模块总规模设上限(如 300)时,靶点数 ≥ 300 的疾病三方法零扩张、
+ * 一致子集只剩种子本身,失去共识意义,故按新增数计。
  * 表格是完整共识表(种子在前),不截断,放在固定高度的内部滚动框里(同 AnalysisView
  * 的表:max-height + 吸顶表头),不撑长页面;「只看新增基因」开关做前端筛选——种子
  * 恒排表首,大靶点集疾病要滚过上千行种子才到新增基因。色阶按"新增基因内的排名"
@@ -15,8 +15,8 @@
  * 新增第 1 名 = 最深端;「–」= 未被该方法捞入(非成员,不染色不误导)。色值是数据
  * 编码不属于界面皮肤,深浅主题下同一套(SynergyResultPanel 的 var(--c-*) 纪律
  * 只约束 chrome)。
- * 下游打通 v1:仅「将种子与一致新增基因填入分析输入」按钮(emit fill,父组件写
- * 表单、用户自己重跑),严守方案 §4.4「默认不替换」红线;消融对比归 benchmark/CLI
+ * 下游打通:仅「将种子与一致新增基因填入分析输入」按钮(emit fill,父组件写
+ * 表单、用户自己重跑),严守「默认不替换」红线;消融对比归 benchmark/CLI
  * 层,前端不做。 */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -46,7 +46,7 @@ const result = ref<ModulesConsensusResult | null>(null)
 
 /* 每次新分析都清掉上次一致性结果,强制用户重跑:一致性产物落在运行目录、
  * 经 ppi.files 快照进下载区——残留旧图会让用户误以为已有结果而跳过重跑,
- * 新目录便缺一致性产物(2026-11-28 用户定稿,且"无论疾病名是否一样"都刷新)。
+ * 新目录便缺一致性产物(无论疾病名是否一样都刷新)。
  * 信号用主分析 job 的 jobId 而非 directory_rel:同名药病对重跑时运行目录不变,
  * directory_rel 观察不到;也不观察 ppi 对象——GSEA/模块重跑经壳层对象合并
  * 会换引用,误伤。GSEA/模块走独立端点、不碰主 jobId,不会清掉面板。 */
@@ -54,7 +54,7 @@ watch(() => props.runKey, () => {
   result.value = null
 })
 
-/* 参数校验(2026-11-28 负责人质询后加固):越界值不许静默钳位执行——实时红标
+/* 参数校验:越界值不许静默钳位执行——实时红标
  * + 明示范围 + 拒绝提交;空框在提交前回写默认值,让"按默认跑"可见而非静默。
  * 后端 400 范围校验保留为最后一道闸,正常路径到不了那里。 */
 const effAdd = computed(() => (addRef.value === '' ? 100 : Math.round(Number(addRef.value))))
@@ -178,8 +178,7 @@ function rankTitle(rank: number | null, isSeed: boolean): string {
   <section class="sec cons-panel">
     <h3 class="sec-title">{{ t('web.analysis.consensus_title') }}</h3>
     <p class="hint-line">{{ t('web.analysis.consensus_hint') }}</p>
-    <!-- 回测裁决注记(2026-12-13 负责人签字 B8,§4.3 降级条款生效;文案 C 版负责人定,
-         完整证据链归台账 B8 与方案 §4.3,面板只放结论) -->
+    <!-- 回测裁决注记:面板只放结论,完整证据链另行留档 -->
     <p class="hint-line">{{ t('web.analysis.consensus_verdict') }}</p>
     <p class="hint-line">{{ seedLine }}</p>
 

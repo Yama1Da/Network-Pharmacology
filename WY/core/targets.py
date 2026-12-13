@@ -135,10 +135,9 @@ _DRUG_MERGE = dict(
     score_a=("score_pchembl", "pchembl_value"),
     score_b=("score_dgidb", "interaction_score"),
     sources_desc=("ChEMBL", "DGIdb"),
-    # 明细放行(2026-11-23,TARGET_FILTER_VERSION 5→6;7(2026-12-07)扩五列):
-    # 逐条带出过滤后 ChEMBL 记录的活性明细,供可达性 B1 聚合消费——7 增
-    # standard 三列(Ki/Kd 优先与浓度单位过滤靠它们,开口1 落地);疾病侧
-    # 不携带,输出列与既往一致
+    # 明细放行:逐条带出过滤后 ChEMBL 记录的活性明细,供可达性 B1 聚合消费
+    # ——含 standard 三列(Ki/Kd 优先与浓度单位过滤靠它们);疾病侧
+    # 不携带
     carry_a=("assay_type", "pchembl_value",
              "standard_type", "standard_value", "standard_units"),
 )
@@ -168,10 +167,10 @@ def _merge_source_pair(
     """两个数据源的靶点按基因符号取并集去重，并保留各源分数最大值。kind 为 "drug"/"disease"，用于日志;
     src_a/src_b 为来源标记列名；score_a/score_b 为 (输出列名, 源分数列名)；两源都没有数据时返回空表。
     save=False 时不写缓存(某路数据源失败时,避免把残缺结果永久缓存)。
-    carry_a(药物侧专用,2026-11-23):把 A 源逐条记录的明细列按基因分号串联带出
+    carry_a(药物侧专用):把 A 源逐条记录的明细列按基因分号串联带出
     (输出列 chmbl_<列名>s),只收各列皆非空的记录,按记录值元组排序保证序列化
-    确定性;单行/基因的 merged 结构不变。A 源非空但缺明细列时直接拒绝——v6
-    破坏性变更不兼容旧格式,避免再次生成"结构合法但 B1 断粮"的缓存。"""
+    确定性;单行/基因的 merged 结构不变。A 源非空但缺明细列时直接拒绝——
+    明细列属格式契约,不兼容旧格式,防止生成"结构合法但 B1 断粮"的缓存。"""
     genes_a = set(df_a["approvedSymbol"].dropna().str.upper()) if not df_a.empty else set()
     genes_b = set(df_b["approvedSymbol"].dropna().str.upper()) if not df_b.empty else set()
     all_genes = sorted(genes_a | genes_b)
@@ -202,10 +201,9 @@ def _merge_source_pair(
             if "standard_value" in carry_a:
                 sub["standard_value"] = pd.to_numeric(
                     sub["standard_value"], errors="coerce")
-            # v7 收录条件:pchembl 与 standard_value 至少一个非空——此前只收
-            # pchembl 非空记录,把 OCT1 类只有 IC50 无 pchembl 的机制数据挡在
-            # merged 外(开口1 的 merged 侧修复);缺值字段以空串占位保持
-            # 位置对齐(_expand_merged_activity 侧还原为 None)
+            # 收录条件:pchembl 与 standard_value 至少一个非空——只按 pchembl
+            # 判空会把 OCT1 类只有 IC50 无 pchembl 的机制数据挡在 merged 外;
+            # 缺值字段以空串占位保持位置对齐(_expand_merged_activity 侧还原为 None)
             has_pot = pd.Series(False, index=sub.index)
             if "pchembl_value" in carry_a:
                 has_pot = has_pot | sub["pchembl_value"].notna()
@@ -246,7 +244,7 @@ def _merge_source_pair(
     merged = pd.DataFrame(records)
     if save:
         save_csv_cache(merged, cache_path, skip_empty=False)
-        # 查询历史台账(2026-11-28):双源整合成功落盘即记一笔——台账里的名字
+        # 查询历史台账:双源整合成功落盘即记一笔——台账里的名字
         # 都是"双源整合命中过"的查询名,语义与 merged 一致;purge 清缓存不清台账
         from .query_history import record
 
@@ -306,7 +304,7 @@ def get_disease_targets_merged(disease_name: str) -> pd.DataFrame:
 
 
 def list_known_targets(kind: str) -> list[str]:
-    """药物/疾病库已收录查询名(协同页选择器数据源,二期 §1.3 定案):枚举 merged
+    """药物/疾病库已收录查询名(协同页选择器数据源):枚举 merged
     缓存对应侧文件名,经名称映射还原原始查询名,无映射的旧文件退回 safe 名。
     kind: "drug" | "disease"。只读本地,不联网;字母序去重。"""
     from .text_utils import resolve_original_name

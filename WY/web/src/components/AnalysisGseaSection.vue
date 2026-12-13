@@ -1,8 +1,7 @@
 <script setup lang="ts">
 /** 分析页 GSEA 折叠区:双侧切换(drug/disease)+ 重跑(参数未过期才可点)+
  * 结果表(NES/adj_p)与产物图。重跑经 jobs 异步,完成 emit('done', result, side)
- * 由父级合并回 PpiResult.gsea(拆分前 onDone 内联合并逻辑);api.rerunGsea
- * 自模板内联移入 script。doneText 走 useJob,完成 flash 在父级。 */
+ * 由父级合并回 PpiResult.gsea;doneText 走 useJob,完成 flash 在父级。 */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, artifactsUrl, type PpiResult } from '../api'

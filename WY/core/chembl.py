@@ -14,11 +14,10 @@ from .text_utils import remember_name_mapping
 CHEMBL_API_URL = "https://www.ebi.ac.uk/chembl/api/data"
 
 # 缓存 schema 版本键(header_lines 首行,read_cache_key 校验):schema 变更必
-# 递增,读缓存时键不匹配(含 v1 无键行的旧文件)→ 视为未命中 → 重拉覆盖。
+# 递增,读缓存时键不匹配(含无键行的旧文件)→ 视为未命中 → 重拉覆盖。
 # 作废旧缓存禁止改文件名(caching.py 明令),此头部键是唯一合规机制。
-# v2(2026-12-07,开口1 落地):新增 standard_type/standard_value/standard_units
-# 三列 + 去重键随之扩展——v1 缓存里这三列从未存在过(一期 schema 只为靶点排序
-# 设计),不迁移,命中校验失败自然重拉。
+# 当前 schema 含 standard_type/standard_value/standard_units 三列,去重键随之扩展;
+# 无这三列的旧缓存不迁移,命中校验失败自然重拉。
 _CACHE_SCHEMA_KEY = "chembl-drug-targets-v2"
 
 # 单页记录数:activity 记录小,官方上限 1000/页;target 记录带组件与同义词,体积大,25/批
@@ -157,7 +156,7 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
         remember=remember_name_mapping,  # 记录安全文件名→原始名,供管理页还原
     )
     if cached is not None:
-        # schema 版本校验:旧 schema(v1 无标准值三列)的缓存视为未命中,重拉覆盖
+        # schema 版本校验:缺标准值三列的旧缓存视为未命中,重拉覆盖
         if read_cache_key(csv_path) == _CACHE_SCHEMA_KEY:
             return _sort_drug_df_by_pchembl(cached), csv_path
         logging.info("ChEMBL cache schema mismatch for '%s' (expect %s), refetching",
@@ -172,7 +171,7 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
             return pd.DataFrame(), csv_path
 
         # 第二步：取该药物在人类中的全部活性记录（不按 pChEMBL 过滤，靶点更全；
-        # 效价筛选属下游 B1 聚合职责,取数层保持全量）。
+        # 效价筛选属下游聚合职责,取数层保持全量）。
         acts = _fetch_all_activities(chembl_id)
         if acts is None:
             return _abort_fetch()  # 拉取失败即停止，且不保存缓存
@@ -209,10 +208,9 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
                 continue
             assay_type = act.get("assay_type", "") or ""
             pchembl_value = act.get("pchembl_value")
-            # 标准值三列(v2 schema,开口1):端点逐条返回,一期 schema 未曾收录
-            # (git 全史无 standard_type);效价聚合的 Ki/Kd 优先与浓度单位过滤
-            # 全靠它们(pchembl 只是它的派生子集,metformin–OCT1 实测 pchembl 0 条
-            # 而 IC50 2 条)。
+            # 标准值三列(standard_type/value/units):端点逐条返回;
+            # 效价聚合的 Ki/Kd 优先与浓度单位过滤全靠它们(pchembl 只是它的
+            # 派生子集,metformin–OCT1 实测 pchembl 0 条而 IC50 2 条)。
             standard_type = act.get("standard_type") or ""
             standard_value = act.get("standard_value")
             standard_units = act.get("standard_units") or ""

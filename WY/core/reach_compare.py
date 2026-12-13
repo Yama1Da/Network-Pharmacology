@@ -1,11 +1,10 @@
-"""暴露约束前后靶点排序对比(方案 §3.2 招牌图,W7;2026-11-27 负责人核可三条款)。
+"""暴露约束前后靶点排序对比图。
 
-前 = 一期等权 RWR 排序(药物靶点为种子,种子得分降序);后 = 同一得分 × w(R)
-分档常数权重(可达 1.0 / 部分 0.6 / 未知 0.5 / 不可达 0.2——w_unknown=0.5 为
-1.7 校准前临时口径,网格必测点见方案 §3.2/清单 §1.7)。
-渲染门槛(混合规则,§3.2 ②):判档数 ≥ max(5, ceil(5%×N)) 才出图;低于门槛
+前 = 等权 RWR 排序基线(药物靶点为种子,种子得分降序);后 = 同一得分 × w(R)
+分档常数权重(可达 1.0 / 部分 0.6 / 未知 0.5 / 不可达 0.2)。
+渲染门槛(混合规则):判档数 ≥ max(5, ceil(5%×N)) 才出图;低于门槛
 只回结论行摘要——低覆盖药乘法权重有"少数记录碾压"病理(metformin 3/168
-案例:OCT1/SLC22A1 被挤出前三,§3.2 ③)。
+案例:OCT1/SLC22A1 被挤出前三)。
 图内文字英文(matplotlib 默认字体无中文,与 venn 渲染同款纪律);Figure API
 非 pyplot(线程安全,run_ppi_analysis 调用线程渲染)。"""
 
@@ -17,20 +16,20 @@ logger = logging.getLogger(__name__)
 
 COMPARE_SCHEMA = "reach_compare.v1"
 
-# w(R) 分档常数权重(B3 提案定稿初值;1.7 网格校准前临时口径)
+# w(R) 分档常数权重(config 未合入时的方案兜底值)
 PLAN_WEIGHTS = {"reachable": 1.0, "partial": 0.6, "unknown": 0.5, "unreachable": 0.2}
-# 渲染门槛混合规则(§3.2 ②):绝对下限 + 百分比取大
+# 渲染门槛混合规则:绝对下限 + 百分比取大
 GATE_FLOOR = 5
 GATE_PCT = 0.05
 
-# 图内配色(v1 demo 同款;rgba 由 matplotlib 十六进制直用)
+# 图内配色(rgba 由 matplotlib 十六进制直用)
 TIER_COLORS = {"reachable": "#2e7d32", "partial": "#ef6c00",
                "unknown": "#9e9e9e", "unreachable": "#c62828"}
 
 
 def _weights() -> dict:
-    """w(R) 常数权重:config.REACH_TIER_WEIGHTS 已合入(提案 B),缺省按方案
-    定稿值兜底(reachability.reach_weights 同款纪律,此处不重复告警)。"""
+    """w(R) 常数权重:优先 config.REACH_TIER_WEIGHTS,缺省按方案基准值兜底
+    (reachability.reach_weights 同款纪律,此处不重复告警)。"""
     try:
         from WY import config
         if hasattr(config, "REACH_TIER_WEIGHTS"):
@@ -48,7 +47,7 @@ def build_reach_compare(seed_scores: dict, tiers: dict, *,
     seed_scores = {gene: rwr_score}(药物靶点 RWR 种子自身得分);
     tiers = {gene: tier}(reachability.v1.1 逐靶点档,无记录归 unknown)。
     返回 schema/ok/gate/judged/total/rows(按加权后名次排序的 DataFrame)/
-    demoted(一期 Top-10 中被挤出且 unknown 的基因行)。"""
+    demoted(等权基线 Top-10 中被挤出且 unknown 的基因行)。"""
     import pandas as pd
 
     w = dict(weights) if weights else _weights()
@@ -74,8 +73,8 @@ def build_reach_compare(seed_scores: dict, tiers: dict, *,
     rows.sort(key=lambda r: r["rank_after"])
     df = pd.DataFrame(rows, columns=["gene", "tier", "w", "score", "score_w",
                                      "rank_before", "rank_after"])
-    # demoted:一期 Top-10 中被加权重排挤出前 10、且自身无证据(unknown)——
-    # 结论栏的"谁让位了"名单(招牌图叙事核心,metformin 案例即 OCT1)
+    # demoted:等权基线 Top-10 中被加权重排挤出前 10、且自身无证据(unknown)——
+    # 结论栏的"谁让位了"名单(metformin 案例即 OCT1)
     demoted = [r for r in rows if r["tier"] == "unknown"
                and r["rank_before"] is not None and r["rank_before"] <= 10
                and (r["rank_after"] or 0) > 10]
@@ -85,7 +84,7 @@ def build_reach_compare(seed_scores: dict, tiers: dict, *,
 
 def render_reach_compare_png(rows, drug: str, judged: int, total: int,
                              path: str) -> str:
-    """v2 斜率图(负责人认可的形态):加权重排后 Top-15 全标注 + demoted 名单 +
+    """斜率图:加权重排后 Top-15 全标注 + demoted 名单 +
     How to read 结论栏;Figure API 线程安全,图内英文。"""
     from matplotlib.figure import Figure
 
@@ -112,7 +111,7 @@ def render_reach_compare_png(rows, drug: str, judged: int, total: int,
                 va="center", fontsize=8.2, color="#666666")
     ax.set_xlim(-0.16 * max_b, max_b * 1.12)
     ax.set_ylim(len(top) + 0.9, 0.4)
-    ax.set_xlabel("rank before → rank after (1 = best; phase-1 equal-weight "
+    ax.set_xlabel("rank before → rank after (1 = best; equal-weight "
                   "RWR vs × w(R))", fontsize=10)
     ax.set_yticks([])
     for sp in ("top", "right", "left"):
@@ -122,8 +121,8 @@ def render_reach_compare_png(rows, drug: str, judged: int, total: int,
     takeaway = (
         f"After weighting, {n_ev}/{len(top)} top targets\n"
         "have exposure-backed activity evidence.\n\n"
-        "Phase-1 equal-weight ranking puts hubs first regardless\n"
-        f"of evidence — demoted out of phase-1 top-10\n"
+        "The equal-weight ranking puts hubs first regardless\n"
+        f"of evidence — demoted out of the equal-weight top-10\n"
         " (all no activity record):\n"
         + "".join(f"  {r['gene']}  #{r['rank_before']} → #{r['rank_after']}\n"
                   for r in demoted) +

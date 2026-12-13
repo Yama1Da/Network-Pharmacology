@@ -322,7 +322,7 @@ def _lcc_context(species: str):
     刻意不加外层缓存:实际缓存在 _lcc_context_cached,按物种+置信度+STRING 版本
     键控,重建为不同参数后不会命中旧图,同参数重建则由
     interactome.clear_runtime_caches() 清除;若本函数再包一层按 species 的
-    lru_cache,该清理够不到它,重建/切版本后会静默用旧图计算(2026-11 P0-A)。
+    lru_cache,该清理够不到它,重建/切版本后会静默用旧图计算。
     代价仅为每次分析多读一次磁盘 meta,可忽略。"""
     from . import interactome as itx
 
@@ -350,7 +350,7 @@ def _lcc_context_cached(species: str, confidence: int, string_version: str):
 
 
 def _lcc_build_token(species: str) -> str:
-    """互作组构建批次标识(2026-11 P0-G):取构建记录的 built_at,进 RWR/邻近度
+    """互作组构建批次标识:取构建记录的 built_at,进 RWR/邻近度
     磁盘缓存键。同版本/置信度下重建(图内容已变)使令牌变化 → 键变化 → 重算
     覆盖;未重建则键稳定,命中保留。未构建时返回空串(保持既有顺序语义:缓存
     命中检查先于未构建处理,不以异常改变行为)。"""
@@ -374,9 +374,9 @@ def _build_degree_bins(degree_map: dict, bin_size: int) -> dict:
 
 def normalize_genes(genes: list) -> list[str]:
     """基因列表规范化去重(大写、去空白),不做网络过滤:入网率保护与 coverage
-    统计必须以原始输入数为分母。旧实现先按背景网络过滤成在网基因
-    再传入,导致低入网率保护失效、coverage 分母虚高(只统计 LCC 占比)。
-    模块级导出(2026-11-17 二期):synergy 预检同口径复用,禁止各处自抄一份漂移。"""
+    统计必须以原始输入数为分母——若先按背景网络过滤成在网基因再传入,
+    会令低入网率保护失效、coverage 分母虚高(只统计 LCC 占比)。
+    模块级导出:synergy 预检同口径复用,禁止各处自抄一份漂移。"""
     seen: set[str] = set()
     out: list[str] = []
     for raw in genes:
@@ -524,7 +524,7 @@ def proximity_zscore(drug_genes: list, disease_genes: list, species: str = "Huma
     ctx = _lcc_context(species)
 
     def _norm(genes: list) -> list[str]:
-        """规范化去重:委托模块级 normalize_genes(2026-11-17 二期起 synergy 同口径复用)。"""
+        """规范化去重:委托模块级 normalize_genes(synergy 同口径复用)。"""
         return normalize_genes(genes)
 
     return _proximity_zscore_from_context(
@@ -757,7 +757,7 @@ def run_rwr_cached(seed_genes: list, species: str = "Human", label: str | None =
 
     def _valid_schema(d: dict) -> None:
         if "top_nonseed" not in d or "seeds" not in d:
-            # 旧版格式的残留缓存：按损坏处理，清除后重算
+            # 缺关键字段的陈旧格式缓存：按损坏处理，清除后重算
             raise ValueError("outdated RWR cache schema")
 
     result = _load_json_cache(cache_path, "RWR", validate=_valid_schema)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-/** PPI 分析(Data_Network 的 TS 迁移,阶段 3a)。
+/** PPI 分析页。
  * 产物直出:分析图表由后端落盘、经 /api/artifacts 伺服;交互区重跑(模块/GSEA)
- * 无状态化——从落盘 nodes/edges CSV 重建图。行为与 Streamlit 版一致。 */
+ * 无状态化——从落盘 nodes/edges CSV 重建图。 */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -74,14 +74,14 @@ const runKey = computed(() => job.jobId.value)
 /* 邻近度(PpiResult.proximity 已是 ProximityResult,无需再转 any) */
 const prox = computed(() => ppi.value?.proximity ?? null)
 
-/* 暴露约束前后排序对比摘要(W7):gate=false → 结论行;true → artifacts 出图 */
+/* 暴露约束前后排序对比摘要:gate=false → 结论行;true → artifacts 出图 */
 const reachCmp = computed(() => ppi.value?.reach_compare ?? null)
 
 /* RWR(侧切换与行拆分在 AnalysisRwrSection) */
 const rwr = computed(() => ppi.value?.rwr ?? null)
 
 /* 模块 / GSEA 重跑:完成事件由组件 emit,此处合并回 PpiResult(单一结果对象)
- * 并 flash;api.rerunGsea/rerunModules 调用已移入组件 script */
+ * 并 flash */
 function onGseaDone(result: Record<string, unknown>, side: 'drug' | 'disease'): void {
   if (!ppi.value) return
   const g = { ...ppi.value.gsea }
@@ -102,11 +102,11 @@ function onModulesDone(modules: NonNullable<PpiResult['modules']>): void {
 const gseaRerunning = ref(false)
 const modsRerunning = ref(false)
 
-/* 多方法一致性面板(模块C)联动:
+/* 多方法一致性面板联动:
  * - saved:一致性产物是在分析完成后另起的任务写的,本次 ppi.files 快照里没有
  *   ——按后端 files_written 补进下载列表(目录 rel 与 _serialize_ppi 同构);
- * - fill(下游打通 v1):一致子集填进手动模式基因框,参数过期标记自然亮起,
- *   用户自己点「开始分析」重跑——严守方案 §4.4「默认不替换」红线。 */
+ * - fill:一致子集填进手动模式基因框,参数过期标记自然亮起,
+ *   用户自己点「开始分析」重跑——严守「默认不替换」红线。 */
 function consensusSaved(names: string[]): void {
   const dir = ppi.value?.directory_rel
   if (!dir || !ppi.value) return
@@ -164,7 +164,7 @@ onMounted(() => {
     </div>
 
     <div v-if="mode === 'names'" class="names-form">
-      <!-- 已缓存查询名下拉(2026-11-28 负责人定稿):与协同页同款 datalist + 自由手输,
+      <!-- 已缓存查询名下拉:与协同页同款 datalist + 自由手输,
            数据源 /api/synergy/library(list_known_targets,merged 缓存命中名)——
            选中即缓存命中,分析免重新联网,一致性面板种子解析也秒回 -->
       <datalist id="analysis-drug-options">
@@ -268,12 +268,12 @@ onMounted(() => {
     </p>
     <p v-if="!ppi.genes_count" class="stale">{{ t('web.analysis.no_common') }}</p>
     <p v-if="!ppi.edges" class="stale">{{ t('web.analysis.no_edges') }}</p>
-    <!-- 衔接说明(2026-11-28 实测 Ferulic acid×T2DM 后定稿):0 交集时下方邻近度/
+    <!-- 衔接说明:0 交集时下方邻近度/
          RWR/一致性仍有结果,不解释会让用户误以为"没网还能算"是 bug——它们走的是
          背景互作组 × 双方全量靶点的另一条数据线,与交集网络无关 -->
     <p v-if="!ppi.genes_count" class="hint-line">{{ t('web.analysis.empty_overlap_hint') }}</p>
 
-    <!-- Hub 表(可达性标注列 W7:names 模式懒取;过滤默认"全部"保一期) -->
+    <!-- Hub 表(可达性标注列:names 模式懒取;过滤默认"全部") -->
     <section v-if="ppi.hub_table.length" class="sec">
       <h3 class="sec-title">
         {{ ppi.hub_rule.startsWith('top')
@@ -317,7 +317,7 @@ onMounted(() => {
       <AnalysisProximitySection :prox="prox" />
     </template>
 
-    <!-- 暴露约束前后排序对比(W7 招牌图) -->
+    <!-- 暴露约束前后排序对比 -->
     <AnalysisReachCmpSection v-if="reachCmp" :reach-cmp="reachCmp" :artifacts="artifacts" />
 
     <!-- RWR(有结果且 names 模式才渲染;空网络时 rwr={} 整块不出现) -->
@@ -325,7 +325,7 @@ onMounted(() => {
       <AnalysisRwrSection :rwr="rwr" />
     </template>
 
-    <!-- 多方法一致性(模块C):独立组件,种子来源随本次分析(names=疾病靶点全集/genes=基因列表),
+    <!-- 多方法一致性:独立组件,种子来源随本次分析(names=疾病靶点全集/genes=基因列表),
          产物落运行目录自动进下载列表;填入按钮走 fill 事件写表单,默认不替换 -->
     <ConsensusPanel v-if="ppi" :ppi="ppi" :mode="mode" :drug="drug" :disease="disease"
                     :genes-text="genesText" :run-key="runKey"

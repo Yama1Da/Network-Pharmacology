@@ -78,23 +78,18 @@ RCSB_SEARCH_CACHE_TTL_HOURS = 96
 # 过滤规则或阈值变更后需把 TARGET_FILTER_VERSION 加 1:merged 整合缓存的文件名
 # 带该版本号,加 1 后旧缓存自动失效,下次分析按新阈值重建(原始缓存不受影响)。
 TARGET_FILTER_VERSION = 8
-# 6(2026-11-23,破坏性变更 5→6,不迁移老缓存):药物 merged 放行活性明细列
-# chmbl_assay_types/chmbl_pchembl_values(逐条 ChEMBL 记录,分号串联、位置对齐),
-# 供可达性 B1 聚合消费——此前 merged 只留 score_pchembl 最大值,pchembl_value/
-# assay_type 原始列在合并时丢失,B1 断粮致可达性恒 unknown(2026-11-23 核验抓到)。
-# 7(2026-12-07,破坏性变更 6→7,不迁移老缓存;开口1 落地):明细列扩至五列,
-# 增 chmbl_standard_types/chmbl_standard_values/chmbl_standard_units(与既有两列
-# 位置对齐,缺值以空串占位)——供 B1 Ki/Kd>IC50>EC50 优先与浓度单位过滤消费;
-# 打包收录条件同步放宽为"pchembl 与 standard_value 至少一个非空"(此前只收
-# pchembl 非空记录,把 OCT1 类只有 IC50 无 pchembl 的机制数据挡在 merged 外)。
-# 8(2026-12-12,破坏性变更 7→8,不迁移老缓存;B3 治理):黑名单新增 LMNA/GMNN
-# (见黑名单注释;merged 重建后两伪影靶点不再进入药物靶点与可达性授予)。
+# 当前语义:药物 merged 携带五列活性明细 chmbl_assay_types/chmbl_pchembl_values/
+# chmbl_standard_types/chmbl_standard_values/chmbl_standard_units(逐条 ChEMBL
+# 记录,分号串联、位置对齐,缺值以空串占位),供可达性聚合按
+# Ki/Kd > IC50/EC50 优先与浓度单位过滤消费;收录条件为 pchembl 与
+# standard_value 至少一个非空(把只有 IC50 无 pchembl 的机制数据也收进来);
+# 黑名单含 LMNA/GMNN(见下)。改规则必递增版本号,旧缓存自动失效、不迁移。
 # ChEMBL 黑名单:非特异性结合/药物代谢蛋白,不计入药物靶点
 # (白蛋白 ALB 与主要药物代谢 CYP 酶;CYP46A1 是脑特异胆固醇酶、可能是药效靶点,不列入)
-# 2026-12-12 增 LMNA/GMNN(B3 探查实证):同族靶点 CHEMBL1293235/1293278,同一批
-# "Potency"数据集对药理无关的亲水药报出纳摩尔级结合——lisinopril–LMNA 1.0nM、
-# HCTZ–LMNA 0.8nM、metformin–LMNA 3.5nM(核纤层蛋白/细胞周期蛋白被口服药纳摩尔
-# 结合属数据集级伪影);v3 探查中两靶点在 3~4 个药上充当 top confer、直接抬档。
+# LMNA/GMNN 实证:同族靶点 CHEMBL1293235/1293278,同一批"Potency"数据集对
+# 药理无关的亲水药报出纳摩尔级结合——lisinopril–LMNA 1.0nM、HCTZ–LMNA 0.8nM、
+# metformin–LMNA 3.5nM(核纤层蛋白/细胞周期蛋白被口服药纳摩尔结合属数据集级
+# 伪影);不拉黑则两靶点会在多个药上充当 top confer、直接抬档。
 CHEMBL_TARGET_BLACKLIST = (
     "ALB", "CYP1A1", "CYP1A2", "CYP2A6", "CYP2C9", "CYP2C19", "CYP2D6", "CYP2E1", "CYP3A4",
     "LMNA", "GMNN",
@@ -161,69 +156,59 @@ DISGENET_RATE_LIMIT_STATE_FILE = os.path.join(CACHE_DIR, "disgenet_rate_limit.js
 # 数据源 HTTP 响应缓存(DGIdb/Open Targets/DisGeNET)的 sqlite 落盘位置
 HTTP_CACHE_FILE = os.path.join(CACHE_DIR, "http_cache.sqlite")
 
-# ======== PK-DB 镜像(浓度可达性数据底座,二期方案 §3.1 第 1 层) ========
+# ======== PK-DB 镜像(浓度可达性数据底座) ========
 # pk-db.com:开放药代动力学数据库(文献策展的 Cmax/AUC/fu 等参数记录)。镜像层
 # (core/pk_mirror.py)只搬运不换算——单位换算/剂量过滤/聚合在归一化层
 # (reachability.py,PK_NORM_VERSION 控制);TTL 过期只在管理页提示"可更新",
-# 用户手动触发,无后台自动任务(2026-11-13 定稿的更新规则)。
+# 用户手动触发,无后台自动任务。
 PKDB_API_BASE = "https://pk-db.com/api/v1"
-# 注:下载 URL 由 _studies/<sid>/ 端点直接给绝对地址(含 media 域),无需另配 base——
-# 探针期的 PKDB_MEDIA_BASE 已删(2026-11-18 勘误:零代码引用,死配置)。
+# 注:下载 URL 由 _studies/<sid>/ 端点直接给绝对地址(含 media 域),无需另配 base。
 PKDB_CACHE_SUBDIR = "pkdb_raw"   # 相对子目录名,运行时由 CACHE_DIR 拼接(沙箱随 CACHE_DIR 走)
 PK_MIRROR_TTL_DAYS = 180         # 文献策展节奏慢,过期周期可比四源(60 天)长一档
-PKDB_RETRY_DELAY = 2.0           # 镜像请求失败后的重试间隔(秒),2026-11-17 定稿:2 秒
-PKDB_DOWNLOAD_WORKERS = 4        # 镜像并发 worker 数(2026-11-17 定稿):下载是纯 I/O 等待,
+PKDB_RETRY_DELAY = 2.0           # 镜像请求失败后的重试间隔(秒)
+PKDB_DOWNLOAD_WORKERS = 4        # 镜像并发 worker 数:下载是纯 I/O 等待,
 # 线程池只重叠回包等待;0.2s 礼貌间隔有全局锁,请求发起节奏与串行一致(不加压),
 # 4 个已到节流吞吐上限(5 请求/秒),再多白费且推高缓存文件写竞争
-# (HTTP 缓存是 JSON 文件锁,caching.py _path_locks,非 sqlite——2026-11-17 审查勘误)
+# (HTTP 缓存是 JSON 文件锁,caching.py _path_locks,非 sqlite)
 
-# ======== 靶点浓度可达性(归一化层/R 值/w(R),二期方案 §3.1-§3.2) ========
-# 提案 B 常量组(消费方 core/reachability.py,2026-11-22 负责人定稿合入)。
+# ======== 靶点浓度可达性(归一化层/R 值/w(R)) ========
+# 可达性常量组(消费方 core/reachability.py)。
 # 校验语义(改值前必读):R_REACHABLE_MIN/R_PARTIAL_MIN/FUB_DEFAULT 走
-# reachability._plan_or_config 强校验——与下方注释的方案定稿值不一致直接拒绝
-# (防口径漂移,§0.6);REACH_TIER_WEIGHTS 只校验四档键齐全,数值即标定产出;
-# R_SENSITIVITY_BOUNDS 只校验结构(非空、正数、严格递增),数值即方案 §3.2 定稿值。
+# reachability._plan_or_config 强校验——与下方注释的参考值不一致直接拒绝
+# (防口径漂移);REACH_TIER_WEIGHTS 只校验四档键齐全,数值即标定产出;
+# R_SENSITIVITY_BOUNDS 只校验结构(非空、正数、严格递增)。
 
 # 归一化缓存版本号:substance_map/cmax_norm/fub_norm 三件套 Parquet 文件名带它
-# (*_v{N}.parquet,一期 TARGET_FILTER_VERSION 同款逻辑);缺失时 reachability
+# (*_v{N}.parquet,TARGET_FILTER_VERSION 同款逻辑);缺失时 reachability
 # 拒绝构建归一化缓存(不静默默认)。改清洗/聚合/分箱/权重逻辑必递增 → 旧缓存
-# 自动失效重算(方案 §3.1 第 2 层,清单 §0.6 版本递增纪律)。
-# v1→v2(2026-11-25):物质查名改身份优先(名字==自身 sid/正式名 无条件胜过
-# 他物质同义词声明;实测 12/770 行经争议名解析,repaglinide 2 行误挂
-# 5-meo-dalt)+ 冲突台账落 _conflict_ledger.json + 查询侧同义兄弟兜底
-# (契约 reachability.v1.1,纪要见清单 §1.2)。
-# v2→v3(2026-12-07):B1 活性源升级(开口1 落地)——Ki/Kd>IC50/EC50>Potency
-# 优先档、效价只吃浓度单位(剔除 %/摄取量记录)、standard_value 兜底 pchembl
-# 缺口;R 语义自此版起基于新活性口径,新旧存档经 pk_norm_version 可区分。
+# 自动失效重算。
+# 当前 v3 语义:活性优先档 Ki/Kd > IC50/EC50 > Potency,效价只吃浓度单位
+# (剔除 %/摄取量记录),standard_value 兜底 pchembl 缺口;R 语义基于该口径,
+# 新旧存档经 pk_norm_version 可区分。物质查名身份优先(名字==自身 sid/正式名
+# 无条件胜过他物质同义词声明),冲突记入 _conflict_ledger.json,查询侧有同义
+# 兄弟兜底。
 PK_NORM_VERSION = 3
 
-# R 三档分箱阈值(§12.2-B2 定稿:主定义不加安全系数 k——fub 与细胞优先活性
-# 已内含主要校正,叠 k 属两个假设相乘、答辩难自证)。占据理论语义:R=1 ⇔ 50%
-# 占据(Hill–Langmuir),R=0.1 ⇔ 约 9%;边界敏感性对照(R≥3/≥9)走显式传参
-# 另跑报告排序位移,不改本值(§3.2)。
+# R 三档分箱阈值(主定义不加安全系数 k:fub 与细胞优先活性已内含主要校正,
+# 叠 k 属两个假设相乘)。占据理论语义:R=1 ⇔ 50% 占据(Hill–Langmuir),
+# R=0.1 ⇔ 约 9%;边界敏感性对照(R≥3/≥9)走显式传参另跑报告排序位移,不改本值。
 R_REACHABLE_MIN = 1.0  # R ≥ 此值 → 可达(reachable)
 R_PARTIAL_MIN = 0.1    # 此值 ≤ R < 上档 → 部分可达(partial),再低不可达
-# 边界敏感性对照的备选可达边界(方案 §3.2:另跑 R ≥ 3(75% 占据)与 R ≥ 9
-# (90% 占据)两档,报告排序位移)。只替代可达边界——部分可达边界仍用
-# R_PARTIAL_MIN(方案只给可达档的替代值);主定义路径(compute_reachability
-# 默认)不读本值,消费方 reachability.boundary_sensitivity。
-# 2026-12-13 合入(台账 B9,提案 B 剩余常量)。数值以方案为准:清单与 _tier
-# 注释里残留的"R≥3/≥10"是旧"经验倍数"措辞——方案 2026-11-04 已改为占据
-# 语义(R=3 ⇔ 75%、R=9 ⇔ 90%),不是两个不同的定稿值。
+# 边界敏感性对照的备选可达边界:另跑 R ≥ 3(75% 占据)与 R ≥ 9(90% 占据)
+# 两档,报告排序位移。只替代可达边界——部分可达边界仍用 R_PARTIAL_MIN;
+# 主定义路径(compute_reachability 默认)不读本值,消费方
+# reachability.boundary_sensitivity。
 R_SENSITIVITY_BOUNDS = (3.0, 9.0)
 
-# fub 缺失保守上界(§3.1 第 2 层):缺失按 1.0 处理并打"可能高估"标记列,
-# 绝不允许当 0(除零 inf 静默污染,清单 §1.2-4)。concentration_unbound 直取
-# 替代路线数据现实否决(台账 B6,2026-12-13 负责人定案搁置:全表 349 行集中于
-# 鸡尾酒 DDI 研究 251 行/quinidine/codeine,27 药标定组零受益,解析成本不抵);
-# 重开条件=未来镜像扩展直取浓度表时重走评审。
+# fub 缺失保守上界:缺失按 1.0 处理并打"可能高估"标记列,绝不允许当 0
+# (除零 inf 静默污染)。直取 concentration_unbound 的替代路线被数据现实否决:
+# 全表 349 行集中于鸡尾酒 DDI 研究(251 行/quinidine/codeine),27 药标定组
+# 零受益,解析成本不抵;未来镜像扩展直取浓度表时再重评。
 FUB_DEFAULT = 1.0
 
-# w(R) 分档常数权重(§12.2-B3 定稿初值,方案 §3.2"可调参数总量 ≤6"之四)。
-# 唯一设计为"可标定"的常量:正式值只能出自 1.7 基准网格标定 + 负责人复核签字
-# 才能改(清单 §1.2-⑤),改值必递增 PK_NORM_VERSION;禁止手调(§5.2 标定纪律、
-# §5.4-7 禁止自行业务阈值拍板)。unknown 高于 unreachable 是刻意的:
-# 暴露量未知 ≠ 不可达(陷阱 §0.4,静默合并进不可达是硬性禁止事项 §5.4-5)。
+# w(R) 分档常数权重。唯一设计为"可标定"的常量:正式值只能出自基准网格标定
+# 并经复核才能改,改值必递增 PK_NORM_VERSION;禁止手调。unknown 高于
+# unreachable 是刻意的:暴露量未知 ≠ 不可达,静默合并进不可达是硬性禁止事项。
 REACH_TIER_WEIGHTS = {
     "reachable": 1.0,
     "partial": 0.6,
@@ -318,7 +303,7 @@ GSEA_FDR_SCREEN = 0.25
 # 查询 API 基址与下载路径都由本版本派生,保证 PPI 查询与背景网络计算用同一版本数据;
 # 可在设置面板切换(写 ui_settings.json),新版本发布后无需改代码。
 STRING_VERSION = "v12.0"
-# 预设版本下拉:官方下载站在售的版本(2026-09 实测:v11.0/v11.5/v12.0/v12.5,v10.5 及更早已下线);
+# 预设版本下拉:官方下载站在售的版本(v11.0/v11.5/v12.0/v12.5,v10.5 及更早已下线);
 # 更新的版本直接手输即可(经下载站探活后接受)
 STRING_KNOWN_VERSIONS = ("v12.0", "v12.5")
 
@@ -339,14 +324,13 @@ def normalized_string_version(value) -> str | None:
 STRING_DOWNLOAD_BASE = "https://stringdb-downloads.org/download"
 # 官方静态备用站(与主站同数据,支持 Range 分段)
 STRING_DOWNLOAD_STATIC_BASE = "https://stringdb-static.org/download"
-# 国内镜像:2026-10 起下载直链已全面停用(仅保留网页门户,页面文件链接也指向官方站),
-# 留在链尾作哨兵——官方若恢复镜像直链,把它在 STRING_DOWNLOAD_SOURCES 里挪回首 位即可。
+# 国内镜像:下载直链已全面停用(仅保留网页门户,页面文件链接也指向官方站),
+# 留在链尾作哨兵——官方若恢复镜像直链,把它在 STRING_DOWNLOAD_SOURCES 里挪回首位即可。
 STRING_DOWNLOAD_MIRROR_BASE = "https://cn.string-db.org/download"
 # 下载源尝试顺序:官方站优先(国内无 STRING 数据镜像,清华 TUNA 等仅镜像 Bioconductor
-# 的 R 包,不含数据文件);官方站单连接实测仅 ~10KB/s,多段并行可近似线性提速。
-# 2026-11-02 复核:官方站 6 段并发聚合仍被限速(<67KB/s);cn.string-db.org 直链对全部
-# UA 均返回 403(测速脚本曾把"秒回的 403 错误页"误判为高速下载,见文件 评估文档),
-# 镜像直链确认不可用,维持官方站优先、镜像留链尾作哨兵(官方恢复直链后再挪首位)。
+# 的 R 包,不含数据文件);官方站单连接限速严重(~10KB/s,6 段并发聚合仍 <67KB/s),
+# 多段并行可近似线性提速。cn.string-db.org 直链对全部 UA 均返回 403,
+# 镜像直链确认不可用——镜像留链尾作哨兵(官方恢复直链后再挪首位)。
 INTERACTOME_DOWNLOAD_SOURCES = (
     STRING_DOWNLOAD_BASE, STRING_DOWNLOAD_STATIC_BASE, STRING_DOWNLOAD_MIRROR_BASE)
 # 全网络大文件下载并发分段数(仅对支持 HTTP Range 的源生效);不支持 Range 或分段
@@ -374,22 +358,22 @@ PROXIMITY_MIN_COVERAGE = 0.3
 # 邻近度结果缓存目录(只在计算成功时保存)
 PROXIMITY_CACHE_DIR = os.path.join(CACHE_DIR, "proximity")
 
-# ======== 分离度协同预测(二期,依赖背景互作组) ========
-# s_AB 零分布度匹配重采样次数(方案 §2.1"对 T_A/T_B 分别重采样得 s_AB 与
-# z_AB 的零分布";z_AB 一侧复用邻近度检验自带的 PROXIMITY_N_PERM,不重复配)
+# ======== 分离度协同预测(依赖背景互作组) ========
+# s_AB 零分布度匹配重采样次数(z_AB 一侧复用邻近度检验自带的
+# PROXIMITY_N_PERM,不重复配)
 SYNERGY_N_PERM = 200
 # s_AB 零分布随机种子(结果可复现,与 PROXIMITY_SEED 分开配互不影响;不进设置页——
-# 开放调种子 = 换种子重摇 p 值到显著,p-hacking 风险,2026-11-18 定案)
+# 开放调种子 = 换种子重摇 p 值到显著,p-hacking 风险)
 SYNERGY_SEED = 0
 # 协同页靶点集 top-N 截断默认值(页面选择器初始化用;切片在调用方完成,核心不截断;
 # 0 视作"全量"口径由页面自行映射,本常量恒为正整数)
 SYNERGY_TOP_N = 100
-# 协同预测算法版本号(清单 §5.3-1 版本递增纪律,与 PK_NORM_VERSION 同款职责):
-# s_AB/置换/E3 门槛/E1·E6 排序规则等公式或阈值一经改动必须 +1,否则新旧存档
-# 无法区分。每次运行写进 result.json 顶层 synergy_bench_version(方案 §5 参数
-# 快照三件之一;另两件是 inputs.interactome.string_version 与 reachability 单药块
-# 的 pk_norm_version)。协同预测无结果缓存(2026-11-17 定案),本戳只做存档
-# 溯源、不触发任何缓存失效。2026-12-13 合入(台账 B9),初版记 1。
+# 协同预测算法版本号(与 PK_NORM_VERSION 同款职责,改公式/阈值必递增):
+# s_AB/置换/预检门槛/排序规则等公式或阈值一经改动必须 +1,否则新旧存档
+# 无法区分。每次运行写进 result.json 顶层 synergy_bench_version(参数快照三件
+# 之一;另两件是 inputs.interactome.string_version 与 reachability 单药块
+# 的 pk_norm_version)。协同预测无结果缓存,本戳只做存档溯源、
+# 不触发任何缓存失效。
 SYNERGY_BENCH_VERSION = 1
 
 # ======== RWR 靶点优先级排序(依赖背景互作组) ========
@@ -409,18 +393,19 @@ RWR_NULL_SEED = 0
 # RWR 结果缓存目录(只在计算成功时保存)
 RWR_CACHE_DIR = os.path.join(CACHE_DIR, "rwr")
 
-# ======== 疾病模块多方法一致性(二期方案 §4) ========
-# 模块扩张规模 N:三方法(RWR/DIAMOnD/近邻扩张)共用同一 N 保证可比性(§4.1 陷阱#4);
-# 默认 100 为方案定稿值,disease_modules._plan_or_config 会校验 config 与方案一致,
-# 改值前先改方案(§5.2 标定纪律)。
+# ======== 疾病模块多方法一致性 ========
+# 模块扩张规模 N(旧"模块总规模"口径,只留给 benchmark/consensus_ablation.py
+# 直接走 core 时使用):三方法(RWR/DIAMOnD/近邻扩张)共用同一 N 保证可比性;
+# 默认 100,disease_modules._plan_or_config 会校验 config 与核心内置参考值一致,
+# 改值须两处同步。
 MODULE_EXPAND_N = 100
-# 每轮新增数 K(2026-12-13 增):网页面板、CLI modules 与留一法回测的统一口径——
+# 每轮新增数 K:网页面板、CLI modules 与留一法回测的统一口径——
 # 每个方法新增 K 个基因,模块规模 = 落在 LCC 的种子数 + K,与种子集大小无关
-# (N 口径下靶点数 ≥ N 的疾病三方法零扩张,台账 B14/B16)。同受 _plan_or_config
-# 与方案定稿值的一致性校验;N 口径只留给 benchmark/consensus_ablation.py。
+# (N 口径下靶点数 ≥ N 的疾病三方法零扩张)。同受 _plan_or_config
+# 与核心内置参考值的一致性校验。
 MODULE_EXPAND_K = 100
-# 一致性标记 k:被 ≥k 种方法捞入模块即标记为「一致基因」(§4.2,默认 2);
-# 同受 _plan_or_config 与方案定稿值的一致性校验。
+# 一致性标记 k:被 ≥k 种方法捞入模块即标记为「一致基因」(默认 2);
+# 同受 _plan_or_config 与核心内置参考值的一致性校验。
 CONSENSUS_MIN_METHODS = 2
 
 # ======== 分子对接配置（AutoDock Vina v1.2.7） ========
@@ -462,7 +447,7 @@ MD_RESULT_DIR = os.path.join(DOWNLOADS_DIR, "MDresult")
 # 收藏目录:点击 ☆ 收藏的成果复制到此,不会被自动清理
 MD_STAR_DIR = os.path.join(DOWNLOADS_DIR, "star")
 # GEO+ML 筛选成果目录(页面):与 MDresult 同级的 Web 端产物区;
-# CLI 默认仍落 results/mlscreen(方案 §6),页面历史列表同时扫两处
+# CLI 默认仍落 results/mlscreen,页面历史列表同时扫两处
 GEO_RESULT_DIR = os.path.join(DOWNLOADS_DIR, "GEOresult")
 
 # ======== 分子对接数据源 ========
@@ -523,8 +508,8 @@ UI_SETTINGS_KEYS = (
     "RWR_ALPHA",  # RWR 重启概率:越大游走越远越全局,越小越贴已知靶点
     "GSEA_PERMUTATION_NUM",  # GSEA 置换次数:越大 p 值越稳,耗时线性增长
     "PROXIMITY_N_PERM",  # 网络邻近度随机置换次数:同上
-    "SYNERGY_N_PERM",  # 分离度 s_AB 零分布重采样次数:同上(2026-11-17 二期新增)
-    "SYNERGY_TOP_N",  # 协同页靶点集 top-N 默认值:证据分切片,信号质量必要条件(2026-11-18)
+    "SYNERGY_N_PERM",  # 分离度 s_AB 零分布重采样次数:同上
+    "SYNERGY_TOP_N",  # 协同页靶点集 top-N 默认值:证据分切片,信号质量必要条件
     "RWR_NULL_PERMS",  # RWR 度匹配校正的置换次数:同上
     "GSEA_SET_MIN_SIZE",  # GSEA 基因集规模下限(与上限配对,保存时校验 min<max)
     "GSEA_SET_MAX_SIZE",  # GSEA 基因集规模上限
@@ -619,7 +604,7 @@ def apply_ui_settings_overrides() -> None:
             "ui_settings.json 读取失败,按内置默认设置运行", exc_info=True)
 
 
-# import 时套用一次:对使用方而言行为与原先"import 即生效"完全一致
+# import 时套用一次:对使用方而言 import 即生效
 apply_ui_settings_overrides()
 
 # PPI 置信度可能被上面的设置文件覆盖,而背景互作组的置信度阈值在上方按内置值派生:
@@ -632,14 +617,14 @@ INTERACTOME_CONFIDENCE = int(PPI_CONFIDENCE * 1000)
 STRING_BASE_URL = f"https://version-{STRING_VERSION[1:].replace('.', '-')}.string-db.org/api/json"
 
 
-# ======== GEO / ML 筛选(GEO与ML共识筛选模块,实施方案 §5) ========
+# ======== GEO / ML 筛选(GEO 与 ML 共识筛选模块) ========
 # E-utilities 官方限流:无 key 3 次/秒,注册免费 NCBI_API_KEY 后 10 次/秒;
 # key 放 API.env(可选,缺失自动按无 key 模式限速,功能不受影响)
 NCBI_API_KEY = os.getenv("NCBI_API_KEY", "").strip()
 NCBI_EUTILS_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 GEO_SEARCH_CACHE_TTL_HOURS = 24      # 检索结果短期缓存(每天都有新数据集入库)
 GEO_SERIES_CACHE_SUBDIR = "geo_series"  # series matrix 永久缓存子目录(GEO 归档不可变)
-GEO_DOWNLOAD_TIMEOUT = 600           # 锁接管兜底窗口基准(超时×重试+60s);下载已改分段续传,无整体超时
+GEO_DOWNLOAD_TIMEOUT = 600           # 锁接管兜底窗口基准(超时×重试+60s);下载为分段续传,无整体超时
 GEO_DOWNLOAD_RETRIES = 3             # 下载失败重试次数(间隔见下),gzip 损坏视为失败重试
 GEO_DOWNLOAD_RETRY_DELAY = 5         # 重试间隔(秒)
 GEO_DOWNLOAD_CONCURRENCY = 4         # 大文件分段并发连接数:跨境对 NCBI 单连接常被压到个位数 KB/s
@@ -647,21 +632,21 @@ GEO_DOWNLOAD_CONCURRENCY = 4         # 大文件分段并发连接数:跨境对 
                                      # 3 req/s 限流只约束检索接口不约束文件服务器,4 连接在容忍范围内
 GEO_DOWNLOAD_STALL_TIMEOUT = 90      # 单连接断流判定(秒):连续无任何字节到达即断开该段;重试按段续传
 ML_SCREENING_VERSION = 3             # 算法/权重变更时 +1,旧结果自动失效(仿 TARGET_FILTER_VERSION)
-                                     # v2:CV 改重复分层 + 折内重筛口径(2026-11)
-                                     # v3:折内打分模型类平衡(A1)+ CV 折数审计(A2)+ 池化 AUC bootstrap CI(A3)+ 折内 seed 随重复轮独立(A4)(优化期,2026-11)
+                                     # v3 语义:重复分层 CV + 折内重筛口径;折内打分含模型类平衡、
+                                     # CV 折数核查与池化 AUC bootstrap CI;折内 seed 随重复轮独立
 ML_MIN_SAMPLES_PER_GROUP = 3         # 每组样本低于此数直接报错,不降级硬跑
 ML_SEED = 0                          # 全模块固定随机种子,可复现
-ML_BOOTSTRAP_ROUNDS = 30             # bootstrap 稳定性重采样轮次(2026-10 实测定档:500基因×30轮 ML 段约3.5分钟,页面/CLI 统一)
+ML_BOOTSTRAP_ROUNDS = 30             # bootstrap 稳定性重采样轮次(实测 500基因×30轮 ML 段约3.5分钟,页面/CLI 统一)
 ML_CV_REPEATS = 5                    # 分层 CV 重复次数(mean±sd 报告精度;LOOCV 为确定性划分自动归 1)
 ML_PERMUTATION_ROUNDS = 0            # 标签置换检验轮次(离线显著性对照,0=关;Web 不暴露,CLI --perm 显式开)
 ML_SHORTLIST_TOP_K = 20              # shortlist 截断(M2)
 ML_DEG_PREFILTER_TOP_N = 500         # 进 ML 前按 FDR 截断的候选基因数(性能前提;500 与 30 轮为实测耗时定档,页面/CLI 统一)
-# NCBI 限流注册:按是否配 key 取对应间隔(方案:不新建限流器,并入现有节流表)
+# NCBI 限流注册:按是否配 key 取对应间隔(不新建限流器,并入现有节流表)
 HOST_MIN_REQUEST_INTERVAL["NCBI_EUTILS"] = 0.10 if NCBI_API_KEY else 0.34
 
-ML_CONSENSUS_RANK_W = 0.5             # 共识打分权重:平均秩分(方案:权重写死 config,杜绝调出来)
+ML_CONSENSUS_RANK_W = 0.5             # 共识打分权重:平均秩分(权重写死 config,杜绝调出来)
 ML_CONSENSUS_FREQ_W = 0.5             # 共识打分权重:bootstrap 选中频率
-ML_RESULTS_KEEP_PER_GSE = 6           # 结果保留语义(§10 增补):同 tag 只留最近 6 份,落盘后自动清
+ML_RESULTS_KEEP_PER_GSE = 6           # 结果保留语义:同 tag 只留最近 6 份,落盘后自动清
                                       # 理更旧的;跨数据集总量永不自动清(实验记录),治理走结果管理页
 
 

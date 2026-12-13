@@ -1,4 +1,4 @@
-"""Logs(阶段 1 端点,原样保留)。"""
+"""Logs 端点:日志文件清单/内容尾部/级别查看与切换。"""
 
 from fastapi import APIRouter
 import os

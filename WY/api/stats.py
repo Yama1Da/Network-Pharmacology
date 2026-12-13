@@ -105,7 +105,7 @@ def _compute_stats() -> dict:
 def home_stats() -> dict:
     """主页页脚统计:数据库(有本机缓存数据的外部库)/化合物/靶点/通路,60s 进程内缓存。
 
-    过期重算走 single-flight(2026-11-10 审计):并发请求只放一个线程进锁重算,
+    过期重算走 single-flight:并发请求只放一个线程进锁重算,
     其余等锁后直接拿到新值——避免过期瞬间多线程重复全目录扫描(重算要遍历
     drug/disease/merged/enrichment 四个目录的 CSV)。双检锁与 http_client.get_session
     同款模式;锁外的快路径读 dict 字段无锁(GIL 下字段赋值原子,最坏读到刚过期的旧值)。"""

@@ -1,13 +1,10 @@
 """Backend English texts (default language): same key set as translations_zh.
 TS front-end texts (incl. top-nav web.nav.*) live in
 ../translations_web_en.py (web.* namespace, exported by
-tools/export_i18n_json.py to web/src/locales/*.json);
-2026-11-18 dead-key cleanup removed 620 unreferenced Streamlit-era keys
-(was 640), and front-end navigation moved to web.nav.* the same day,
-dropping the app.btn_*/app.popover_* reuse keys."""
+tools/export_i18n_json.py to web/src/locales/*.json)."""
 
 TEXT_EN: dict[str, str] = {
-    # Venn 图内文字刻意保持英文，硬编码在 App.py 图表处，相关键已移除。
+    # Venn 图内文字刻意保持英文，硬编码在 App.py 图表处（本表无对应键）。
     # 富集文件友好名称中的 GSEA 侧别标签
     "enrich_file.side_drug": "drug side",
     "enrich_file.side_disease": "disease side",
@@ -17,8 +14,7 @@ TEXT_EN: dict[str, str] = {
     "mgmt.prog.sources": "Updating source files ({done}/{total})… last done: {latest}",
     "mgmt.prog.merged": "Rebuilding merged files ({done}/{total})…",
     "mgmt.prog.done": "All files processed",
-    # Task progress texts (api-layer job progress; consolidated by plan A, 2026-11:
-    # previously hardcoded Chinese in each task body). serve resolves language via
+    # Task progress texts (api-layer job progress). serve resolves language via
     # UI_LANG; the CLI never emits human-facing text. zh/en placeholders must match
     # one-to-one — tests/test_i18n_progress.py guards missing keys / placeholder slips.
     "dock.prog.rcsb_batch": "Searching RCSB structures in batch…",
@@ -58,8 +54,8 @@ TEXT_EN: dict[str, str] = {
     "dock.err_invalid_smiles": "Invalid SMILES: {s}",
     "dock.err_rdkit_3d": "RDKit failed to generate 3D conformers",
     "dock.err_mode_range": "mode {mode} out of range ({n} total)",
-    # Docking page error texts (HTTP details and task error values in api/docking.py;
-    # consolidated 2026-11 — were literals, same effort as plan A). serve follows UI_LANG.
+    # Docking page error texts (HTTP details and task error values in api/docking.py).
+    # serve follows UI_LANG.
     "dock.err.name_not_basename": "name must be a bare filename under the cache directory (no path separators)",
     "dock.err.name_escapes": "name escapes the cache directory",
     "dock.err.meta_no_genes": "{safe}: analysis_meta.json has no gene list (legacy bucket)",

@@ -7,9 +7,8 @@ import { trackJob, readTask } from './useJobCenter'
  * fraction/text 为总进度;extra 携带后端附加字段(如 PPI 分析的 step/state 阶段状态)。
  * 默认完成/失败文案走 i18n(在 setup 上下文中调用)。
  * 组件卸载(路由切页,App.vue 按 v-if 销毁视图)自动取消轮询:循环每轮先查
- * 取消标志再发请求,置位即退出且不触发 onDone(2026-11 P0-E:原先每 0.6s
- * 永续请求后端直到任务结束,onDone 闭包与结果不可回收);running 期间重复
- * run() 直接拒绝(重入守卫,机制上消除双循环互写)。 */
+ * 取消标志再发请求,置位即退出且不触发 onDone;running 期间重复 run()
+ * 直接拒绝(重入守卫,机制上消除双循环互写)。 */
 export function useJob(onDone?: (result: Record<string, unknown>) => void) {
   const { t } = useI18n()
   const jobId = ref('')
@@ -98,7 +97,7 @@ export function useJob(onDone?: (result: Record<string, unknown>) => void) {
       fraction.value = state.progress.fraction
       text.value = state.progress.text
       extra.value = { ...state.progress }
-      // 代际守卫(P0-F/P0-B):发起时 UI 状态(如 GSE/基因)已变 → 结果作废,
+      // 代际守卫:发起时 UI 状态(如 GSE/基因)已变 → 结果作废,
       // 不落值、不触发 onDone;stale 置位供调用方渲染过期提示(状态文案区随
       // running 结束消失,过期标记需要独立渲染位)
       if (opts.stale?.()) {

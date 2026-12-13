@@ -44,7 +44,7 @@ def list_cache_files(category: str, *, exts: tuple = ()) -> pd.DataFrame:
 
 
 def list_download_dirs() -> pd.DataFrame:
-    """分析产物目录的运行清单(2026-11-18 聚合后口径):PPI 运行目录聚合在
+    """分析产物目录的运行清单:PPI 运行目录聚合在
     ppi-results/ 一层下,此处走进去按 run 列出(名称带 "ppi-results/" 前缀);
     synergy-results/GEOresult 由协同分析/ML 结果页专管,不出现在本清单;
     MDresult/star 本页从来不管,排除。"""
@@ -72,7 +72,7 @@ def list_download_dirs() -> pd.DataFrame:
 
 
 def migrate_results_layout() -> None:
-    """downloads 顶层归类迁移(2026-11-18 聚合,幂等,由 API 启动兜底调用一次):
+    """downloads 顶层归类迁移(幂等,由 API 启动兜底调用一次):
     PPI 运行目录(*_data)移入 ppi-results/,协同运行目录(synergy_*)移入
     synergy-results/;GEOresult/MDresult/star/readme.md.md 与两个类别目录本身不动;
     未知目录保守不搬(不误移用户手工放置的内容);同名目标已存在时跳过不覆盖。"""

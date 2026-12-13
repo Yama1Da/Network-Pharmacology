@@ -1,7 +1,7 @@
-/* 全局骨架与共享样式:家族设计语言唯一定义(源自 Front-end-screen-options 极简主义样本)。
+/* 全局骨架与共享样式:家族设计语言唯一定义。
    App.vue 提供 screen 骨架(顶栏/幕布/页脚/呼吸环),各视图只写内容区。 */
 
-/* ---------- 调色板:浅色为基准(值=历史硬编码,逐像素不变);深色=样品「墨黑」。
+/* ---------- 调色板:浅色为基准;深色=样品「墨黑」。
    切换:html[data-theme="dark"](设置页·通用设置·颜色变换,UI_THEME 持久化)。 ---------- */
 :root {
   --c-paper: #fdfdfd;      /* 页面底 */
@@ -105,7 +105,7 @@
   }
 }
 
-/* 环上缓行的黑色微点(36s 一圈,样本同款) */
+/* 环上缓行的黑色微点(36s 一圈) */
 .orbiter {
   position: absolute;
   inset: -2.5px;
@@ -221,7 +221,7 @@
   color: var(--c-ink);
 }
 
-/* ---------- 下拉导航组(点击开合;分组名/条目名复用旧版 popover 词典) ---------- */
+/* ---------- 下拉导航组(点击开合;分组名/条目名走 web.nav.* 词典) ---------- */
 .dd {
   position: relative;
 }
@@ -1087,9 +1087,9 @@ td.warn {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- 可达性标注(W7,2026-11-25;主页三表 + 分析页 hub 表共用) ----------
+/* ---------- 可达性标注(主页三表 + 分析页 hub 表共用) ----------
  * 四档独立配色:可达/部分用强调系,不可达用警示红,暴露未知必须视觉独立
- * (暗淡斜体——方案红线:"未知"不得与"不可达"合并)。 */
+ * (暗淡斜体——"未知"不得与"不可达"合并)。 */
 .reach-cell {
   font-size: 11px;
   white-space: nowrap;
@@ -1157,8 +1157,8 @@ td.warn {
   word-break: break-all;
 }
 
-/* ---------- 设置页共享控件(SettingsView 四栏 Settings*Section 共用,原宿主
- * scoped 副本上提;AnalysisView/MlView/SynergyResultPanel 的 .sec 均有各自
+/* ---------- 设置页共享控件(SettingsView 四栏 Settings*Section 共用;
+ * AnalysisView/MlView/SynergyResultPanel 的 .sec 均有各自
  * scoped 副本,特异性更高不受影响) ---------- */
 .sec {
   margin-top: 26px;
@@ -1313,8 +1313,7 @@ button.chip:hover {
   color: var(--c-danger);
 }
 
-/* ---------- 折叠区标题(AnalysisView 结果区的 RWR/GSEA/模块/下载四组共用,
- * 原宿主 scoped 副本上提) ---------- */
+/* ---------- 折叠区标题(AnalysisView 结果区的 RWR/GSEA/模块/下载四组共用) ---------- */
 .fold {
   border: none;
 }

@@ -13,11 +13,11 @@ import sys
 import time
 from datetime import datetime
 
-# 导入统一走 WY 包绝对导入,可见性由可编辑安装(pip install -e .)提供,
-# 全仓不再有 sys.path 补丁(tests/test_architecture.py 守护)。入口:npap / python -m WY.cli。
+# 导入统一走 WY 包绝对导入,可见性由可编辑安装(pip install -e .)提供
+# (tests/test_architecture.py 守护)。入口:npap / python -m WY.cli。
 from WY import i18n
 
-i18n.set_lang_provider(lambda: "en")  # 纪律 1:core 内 t() 输出钉死英文,先于一切 core 调用
+i18n.set_lang_provider(lambda: "en")  # core 内 t() 输出钉死英文,先于一切 core 调用
 
 import pandas as pd
 
@@ -99,7 +99,7 @@ def _save_json(data: dict, path: str) -> str | None:
 
 def _read_genes(value: str) -> list[str]:
     """解析基因清单:存在的路径按文件读(.csv 取 gene/approvedSymbol 列,其余按一行一个基因读,
-    # 注释忽略,兼容单行逗号分隔——方案端到端示例直接喂 common_targets.csv);否则按
+    # 注释忽略,兼容单行逗号分隔);否则按
     逗号/分号/空白分隔的字面基因列表解析。结果去重(保序)。"""
     if os.path.isdir(value):
         _warn(f"expected a gene-list file or a literal gene list, but this is a directory: {value}")
@@ -150,7 +150,7 @@ def _warn(msg: str) -> None:
     print(f"WARNING: {msg}", file=sys.stderr)
 
 
-# ======== 共享分析步骤(独立子命令与 run_pair 共用,纪律 6 的测试接缝) ========
+# ======== 共享分析步骤(独立子命令与 run_pair 共用) ========
 
 def _targets_step(drug: str, disease: str | None, out_dir: str,
                   progress_cb=None) -> tuple:
@@ -315,7 +315,7 @@ def _rwr_both_sides_step(drug_syms: list[str], disease_syms: list[str],
             "detail": "; ".join(parts)}
 
 
-# ======== analyze 单对全流程(纪律 6:batch 复用此函数) ========
+# ======== analyze 单对全流程(batch 复用 run_pair) ========
 
 def _jsonable_steps(steps: dict) -> dict:
     """挑出各步结果里可 JSON 序列化的字段(summary.json 用):步骤字典里夹带的
@@ -390,7 +390,6 @@ def run_pair(drug: str, disease: str, out_dir: str) -> dict:
                   f"via RWR (total {len(genes)}){cache_txt}")
         else:
             # 扩展失败按原始交集继续(与网页一致),失败原因记进 summary 供追溯
-            # (旧实现在此分支引用仅成功分支定义的 added,直接 NameError,已随收敛修复)
             expansion = {"added": 0, "error": rwr_exp["error"]}
             print(f"[analyze] expansion  skipped   RWR expansion failed "
                   f"({rwr_exp['error']}); continuing with raw intersection")
@@ -827,7 +826,7 @@ def cmd_batch(args) -> int:
     return 1 if failed_n else 0
 
 
-# ======== 子命令:modules(疾病模块三方法一致性,模块C §4.4) ========
+# ======== 子命令:modules(疾病模块三方法一致性) ========
 
 def _setup_modules(p: argparse.ArgumentParser) -> None:
     p.add_argument("--genes", required=True,
@@ -838,7 +837,7 @@ def _setup_modules(p: argparse.ArgumentParser) -> None:
                         "MODULE_EXPAND_K, 100)")
     p.add_argument("--k", type=int, default=None,
                    help="Consensus threshold: methods a gene must belong to to count as "
-                        "consistent (default: config CONSENSUS_MIN_METHODS, §4.2 定稿 2)")
+                        "consistent (default: config CONSENSUS_MIN_METHODS)")
     p.add_argument("--n-perms", type=int, default=None,
                    help="Permutation rounds for module significance (degree-matched null; "
                         "default: config RWR_NULL_PERMS; 0 = skip significance)")
@@ -847,12 +846,12 @@ def _setup_modules(p: argparse.ArgumentParser) -> None:
 
 
 def cmd_modules(args) -> int:
-    """疾病模块三方法(RWR/DIAMOnD/近邻扩张)+ Borda 共识 + 置换检验显著性
-    (模块C §4.2/§4.4),落盘 consensus.csv / modules.csv / significance.csv(可选)
-    / summary.json。种子与互作组 LCC 取交集,交集外基因进 summary 计数不静默丢
-    (陷阱#3)。扩张规模口径为"新增数 K"(--add):每个方法新增 K 个基因,模块规模
-    = 落在 LCC 的种子数 + K,与种子集大小无关(2026-12-13 由模块总规模 N 改来,
-    N 口径下靶点数 ≥ N 即零扩张;台账 B16)。背景互作组未构建时警告并跳过,CLI
+    """疾病模块三方法(RWR/DIAMOnD/近邻扩张)+ Borda 共识 + 置换检验显著性,
+    落盘 consensus.csv / modules.csv / significance.csv(可选)
+    / summary.json。种子与互作组 LCC 取交集,交集外基因进 summary 计数不静默丢。
+    扩张规模口径为"新增数 K"(--add):每个方法新增 K 个基因,模块规模
+    = 落在 LCC 的种子数 + K,与种子集大小无关(旧"模块总规模 N"口径下靶点数
+    ≥ N 即零扩张)。背景互作组未构建时警告并跳过,CLI
     绝不自动触发下载(同 proximity/rwr)。"""
     out_dir = _resolve_out_dir(args.out)
     if out_dir is None:
@@ -876,7 +875,7 @@ def cmd_modules(args) -> int:
                                          export_consensus_csv, module_significance)
     from WY.core.network_algorithms import _lcc_context
 
-    # 默认值走 config 与方案定稿值的一致性校验(同 core),快照记有效值
+    # 默认值走 _plan_or_config 与核心内置参考值的一致性校验(同 core),快照记有效值
     k_add = int(_module_k(args.add))
     print(f"[modules] {len(seeds)} seed genes, K={k_add} (genes added per method), "
           f"k={'default' if args.k is None else args.k}, "
@@ -895,7 +894,7 @@ def cmd_modules(args) -> int:
                                      os.path.join(out_dir, "consensus.csv"))
     if cons_path:
         written.append(cons_path)
-    # 三方法成员长表(method,rank,gene;rank 从 1 开始,陷阱#5 同源)
+    # 三方法成员长表(method,rank,gene;rank 从 1 开始,与网页口径同源)
     mod_rows = [{"method": m, "rank": r, "gene": g}
                 for m in ("rwr", "diamond", "neighbor")
                 for r, g in enumerate(res["modules"][m], 1)]
@@ -963,10 +962,10 @@ def cmd_modules(args) -> int:
 
 # ======== 子命令:synergy(分离度协同预测) ========
 
-# 批量汇总表列序:分析列 + E6 可达性列(v1.2 定稿:sort_key/high_confidence 是
+# 批量汇总表列序:分析列 + 可达性列(sort_key/high_confidence 是
 # 一对药裁决的一部分,批量汇总就是排序比较面,不进表则批量输出无法完成排序
 # 使命;列名与网页 list_results 行同源同义,旧档/降级对留空)+ 记账列。
-# r_sort_key 只作展示列(E6 定稿:排行语义归分析排行,不进核心数学)。
+# r_sort_key 只作展示列(排行语义归分析排行,不进核心数学)。
 _SYNERGY_SUMMARY_COLUMNS = ("drug_a", "drug_b", "disease", "status", "s_ab",
                             "geometry_label", "p_lower", "z_sep", "power_limited",
                             "r_tier_a", "r_tier_b", "r_high_conf", "r_sort_key",
@@ -1057,7 +1056,7 @@ def _synergy_one(a: str, b: str, disease: str, *, top_n: int | None,
             if d_df is not None and not d_df.empty else []
         if not d_genes:
             return None, f"synergy:no_targets_disease: {disease}", time.monotonic() - t0, None
-    ma = get_drug_targets_merged(a)  # v1.2:留完整明细 df 供 E6 挂载
+    ma = get_drug_targets_merged(a)  # 留完整明细 df 供可达性挂载
     a_genes = slice_targets_top_n(ma, top_n)
     if not a_genes:
         return None, f"synergy:no_targets_a: {a}", time.monotonic() - t0, None
@@ -1072,7 +1071,7 @@ def _synergy_one(a: str, b: str, disease: str, *, top_n: int | None,
             n_perm=n_perm, proximity_n_perm=n_perm,
             top_n=top_n, sort_rule=SORT_RULE, progress=progress,
         )
-        contract = mount_reachability(contract, ma, mb)  # v1.2 E6 挂载(明细 df 复用)
+        contract = mount_reachability(contract, ma, mb)  # 可达性挂载(明细 df 复用)
     except (SynergyPrecheckError, InteractomeNotBuiltError) as e:
         # 稳定令牌进汇总表(与 API/前端同词表);带 reason/detail 结构的按结构拼,避免重复
         reason, body = getattr(e, "reason", None), getattr(e, "detail", None)
@@ -1152,7 +1151,7 @@ def cmd_synergy(args) -> int:
                 power_limited=1 if contract.get("inputs", {}).get("power_limited") else 0,
                 directory=directory or "",
             )
-            # E6 可达性列直取契约摘要块;槽位 null(缓存未就绪降级)留空不伪造
+            # 可达性列直取契约摘要块;槽位 null(缓存未就绪降级)留空不伪造
             r = contract.get("reachability")
             if r:
                 sk = r.get("sort_key")
@@ -1212,7 +1211,7 @@ def cmd_serve(args) -> int:
     import uvicorn
     from WY.api import app
 
-    # web 服务跟随界面语言:模块头的"纪律 1"英文钉死只该约束 CLI 输出;serve 的
+    # web 服务跟随界面语言:模块头的英文钉死只该约束 CLI 输出;serve 的
     # job 进度等 core 文案面向浏览器展示,按 UI_LANG 取词(ui_settings.json 已在
     # config 导入时应用;前端切语言保存后,新任务的进度文案即时换语言)
     i18n.set_lang_provider(lambda: config.UI_LANG)

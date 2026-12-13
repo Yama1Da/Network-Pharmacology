@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 主页(App.py 职责的 TS 化):四库检索落地页,1:1 复刻 Front-end-screen-options 极简主义样本。
+/** 主页(App.py 职责的 TS 化):四库检索落地页,极简主义样式。
  * 箭头点击 → /api/targets/retrieve job(四库并发检索,写入来源与 merged 缓存),
  * 完成后展示两侧靶点数并可预填跳转分析页。 */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -20,7 +20,7 @@ type TargetRow = Record<string, string | number | null>
 type ListTab = 'drug' | 'disease' | 'common'
 const listTab = ref<ListTab>('common')
 
-/* 可达性标注列(W7):懒取共享逻辑见 composables/useReach.ts;过滤默认"全部"保一期 */
+/* 可达性标注列:懒取共享逻辑见 composables/useReach.ts;过滤默认"全部" */
 const {
   reach, reachFilter, load: loadReach, hasReach, tier: reachTier, word: reachWord,
   title: reachTitle, matchesFilter
@@ -149,7 +149,7 @@ function goAnalysis(): void {
   location.hash = '#/analysis'
 }
 
-/* 页脚统计数字滚动(样本同款):数值为 /api/stats 的本机缓存实数,非装饰值 */
+/* 页脚统计数字滚动:数值为 /api/stats 的本机缓存实数,非装饰值 */
 type StatKey = 'databases' | 'compounds' | 'targets' | 'pathways'
 const STAT_KEYS: StatKey[] = ['databases', 'compounds', 'targets', 'pathways']
 const stats = ref<Record<StatKey, number>>(
@@ -247,7 +247,7 @@ onBeforeUnmount(() => window.cancelAnimationFrame(raf))
           <span class="lv-sep">/</span>
           <button class="lv" :class="{ on: listTab === 'common' }" @click="listTab = 'common'">
             {{ t('web.home.tab_common') }}&nbsp;{{ done.common_count }}</button>
-          <!-- 可达性过滤(W7):默认"全部"保一期行为;疾病表无暴露语义故不显示 -->
+          <!-- 可达性过滤:默认"全部";疾病表无暴露语义故不显示 -->
           <select v-if="hasReach && listTab !== 'disease'" v-model="reachFilter"
                   class="reach-filter" :title="t('web.reach.filter')">
             <option value="all">{{ t('web.reach.filter_all') }}</option>
@@ -398,7 +398,7 @@ onBeforeUnmount(() => window.cancelAnimationFrame(raf))
   width: min(560px, 90%);
   margin-top: 34px;
 }
-/* 完成态装得下三页签靶点表,容器独立加宽;.tl 直接 100% 不再反向 breakout */
+/* 完成态装得下三页签靶点表,容器独立加宽;.tl 直接 100%,无需反向 breakout */
 .retrieve.done {
   width: min(880px, 90%);
 }

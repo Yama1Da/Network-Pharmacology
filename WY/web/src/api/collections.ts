@@ -1,4 +1,4 @@
-/** 文件集合(阶段 2)与来源刷新(管理页):downloads 各类产物的列举/打包/删除
+/** 文件集合与来源刷新(管理页):downloads 各类产物的列举/打包/删除
  * 与 drug/disease 来源刷新;kind 枚举与后端集合注册表一致。 */
 
 import { json, post } from './http'

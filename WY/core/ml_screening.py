@@ -1,4 +1,4 @@
-"""ML 六算法共识筛选模块(实施方案 §4.3)。
+"""ML 六算法共识筛选模块。
 
 六个特征筛选算法(LASSO/ElasticNet/Ridge/RF+Boruta自实现/SVM-RFE/XGBoost),
 三种验证模式(分层 bootstrap 稳定性 / K 折交叉验证 ROC / 小样本 LOOCV 自动切换),
@@ -8,7 +8,7 @@
 - bootstrap 重采样按类分层,特征选择在每轮重采样内重新做(防稳定性估计偏置);
 - K 折 CV 在折内做完整特征选择,折外仅评估(折内选出的基因训练逻辑回归,
   折外样本打分),避免信息泄漏;
-- sklearn 1.9 弃用 penalty 参数,L1/弹性网统一用 l1_ratio 新接口(第 0 步发现);
+- sklearn 1.9 弃用 penalty 参数,L1/弹性网统一用 l1_ratio 新接口;
 - 共识权重写死在 config(ML_CONSENSUS_RANK_W/FREQ_W),杜绝调出来的共识;
 - 措辞:本模块为「多算法共识特征筛选」,不报泛化性能叙事(每组 n 通常 3-20)。
 """
@@ -21,7 +21,7 @@ import pandas as pd
 # Boruta 影子特征筛选的迭代轮数:全数据 12 轮(确认/拒绝),bootstrap 内 5 轮(降耗时)
 _BORUTA_ITER_FULL = 12
 _BORUTA_ITER_BOOT = 5
-# 池化 AUC 的 bootstrap CI 重采样轮数(优化期 A3):2000 次分位估计已稳定,
+# 池化 AUC 的 bootstrap CI 重采样轮数:2000 次分位估计已稳定,
 # 每次 O(样本数) 级、总耗时可忽略(12 样本实测 <1s)
 _AUC_CI_BOOT_ROUNDS = 2000
 # _rf_gain 单棵森林的树数(Boruta 每轮迭代与增益选择共用):生产 200。
@@ -37,7 +37,7 @@ def _config():
 
 
 def _top_k(n_features: int) -> int:
-    """统一选中阈值 K:每轮/每算法取重要性前 K(方案 §4.3 稳定性口径)。"""
+    """统一选中阈值 K:每轮/每算法取重要性前 K(稳定性口径)。"""
     return max(10, min(100, n_features // 20))
 
 
@@ -124,11 +124,11 @@ def _boruta_confirm(X, y, seed, iterations):
     for j in range(n_feat):
         shadow[:, j] = rng.permutation(Xs[:, j])
     both = np.hstack([Xs, shadow])
-    # 列名统一转字符串:原始列若为整数会与影子字符串列名混合,sklearn 拒绝(审核 BUG-8)
+    # 列名统一转字符串:原始列若为整数会与影子字符串列名混合,sklearn 拒绝
     cols = [str(c) for c in X.columns] + [f"__shadow_{j}" for j in range(n_feat)]
     hits = np.zeros(n_feat, dtype=int)
     for it in range(iterations):
-        imp = _rf_gain(pd.DataFrame(both, columns=cols), y, seed + it)  # 每轮变 seed:相同数据+相同 seed 会产出相同分数,影子检验退化为全有/全无(审核 BUG-5)
+        imp = _rf_gain(pd.DataFrame(both, columns=cols), y, seed + it)  # 每轮变 seed:相同数据+相同 seed 会产出相同分数,影子检验退化为全有/全无
         shadow_max = imp.iloc[n_feat:].max()
         hits += (imp.iloc[:n_feat].to_numpy() > shadow_max).astype(int)
     # 单侧二项检验:命中数 > 50% 的概率显著(按迭代数取阈值,常规 Borura 用 0.5 分位+1)
@@ -202,7 +202,7 @@ def bootstrap_stability(X, y, rounds, seed):
 
     返回 (DataFrame(index=gene, columns=六算法), n_done):
     频率 ∈ [0,1],分母为**成功完成选择的轮数** n_done 而非总轮数 —— 失败/退化
-    轮若计入分母会把所有基因的选中频率系统性压低(2026-10 审查修复);
+    轮若计入分母会把所有基因的选中频率系统性压低;
     n_done < rounds 时留 warning 日志,并由调用方写入 summary(ml_meta)。
     """
     rng = np.random.default_rng(seed)
@@ -244,7 +244,7 @@ def crossval_roc(X, y, seed, *, cv_matrix=None, cv_top_n=None, repeats: int = 1,
                  select_fn=None, select_seed=None):
     """折内完整选择 + 折内训练、折外打分;返回 (auc, y_true, scores, mode, aucs, fold_stats)。
 
-    fold_stats = {"folds_done", "folds_total"}(优化期 A2):选择/折内预筛失败的
+    fold_stats = {"folds_done", "folds_total"}:选择/折内预筛失败的
     折被跳过且不计入 AUC,成功折数必须落盘可审计——done<total 时池化 AUC
     的样本基础缩水,调用方应透出(meta/summary)。
 
@@ -261,12 +261,12 @@ def crossval_roc(X, y, seed, *, cv_matrix=None, cv_top_n=None, repeats: int = 1,
     log2 矩阵),不逐折重跑 DESeq2:预筛只是池缩减启发式,正确性要求是
     「不碰测试折标签」,无需与全量 DEG 同方法。
 
-    select_fn(优化期 B1 消融钩子):(Xtr, ytr, sel_seed, k) → 基因名列表。
+    select_fn 消融钩子:(Xtr, ytr, sel_seed, k) → 基因名列表。
     提供时折内选基因由它接管(单算法/裸 DEG/随机抽签各臂经此注入),折循环
     、折内重筛、折外打分与生产完全同源——消融臂间是配对比较,九臂共用同一
     份折划分。缺省 None = 现行「六算法秩和 + head(k)」,生产路径零变化。
     select_seed:选基因随机流基值,缺省 None → 沿用 seed(生产行为不变)。
-    B1 random 臂用「固定 seed(划分不变)+ 变 select_seed(只换抽签)」整
+    random 消融臂用「固定 seed(划分不变)+ 变 select_seed(只换抽签)」整
     CV 重跑 N 次,得到同划分下的选基因零分布。
     """
     from sklearn.linear_model import LogisticRegression
@@ -323,13 +323,13 @@ def crossval_roc(X, y, seed, *, cv_matrix=None, cv_top_n=None, repeats: int = 1,
                                        index=X.index[te], columns=pool)
                 else:
                     Xtr, Xte = X.iloc[tr], X.iloc[te]
-                # 选基因随机流与划分 seed 解耦(B1 random 臂:同划分只换抽签);
-                # 缺省沿用 seed,生产行为不变。选择 seed 仍随重复轮独立(r*1000,
-                # A4 同款):同一 fold 序号跨重复轮不复用随机性
+                # 选基因随机流与划分 seed 解耦(random 消融臂:同划分只换抽签);
+                # 缺省沿用 seed,生产行为不变。选择 seed 仍随重复轮独立(r*1000):
+                # 同一 fold 序号跨重复轮不复用随机性
                 sel_seed = (seed if select_seed is None else select_seed) \
                     + r * 1000 + fold_i + 101
                 if select_fn is not None:
-                    # 消融钩子(优化期 B1):select_fn(Xtr, ytr, sel_seed, k) → 基因
+                    # 消融钩子:select_fn(Xtr, ytr, sel_seed, k) → 基因
                     # 列表。九臂共用此折循环(配对比较的前提),缺省路径零变化
                     genes = list(select_fn(Xtr, ytr, sel_seed, k))
                 else:
@@ -338,10 +338,10 @@ def crossval_roc(X, y, seed, *, cv_matrix=None, cv_top_n=None, repeats: int = 1,
                     rank = sum(imp.rank(ascending=False, method="average")
                                for imp in imps.values())
                     genes = list(rank.sort_values().head(k).index)
-                # 类平衡(优化期 A1,TCMDATA nested 折内 weights 档同款):类悬殊
+                # 类平衡(TCMDATA nested 折内 weights 档同款):类悬殊
                 # (如 3v20)时损失被多数类主导,病例信号被稀释;逆频率加权只改
                 # 折外打分用的最终模型。六选择器不加(系数/增益的重要性语义不因
-                # 权重漂移);对称分组下权重恒等,结果与改前一致
+                # 权重漂移);对称分组下权重恒等
                 m = LogisticRegression(C=1.0, solver="lbfgs", max_iter=5000,
                                        class_weight="balanced").fit(Xtr[genes], ytr)
                 s = m.decision_function(Xte[genes])
@@ -349,7 +349,7 @@ def crossval_roc(X, y, seed, *, cv_matrix=None, cv_top_n=None, repeats: int = 1,
                 logging.exception("CV repeat %d fold %d selection failed; fold skipped",
                                   r, fold_i)
                 continue
-            # 折审计(优化期 A2):只在 decision_function 产出后计成功——try 块内
+            # 折审计:只在 decision_function 产出后计成功——try 块内
             # 多个失败点(选择器异常/折内池为空)必须落到这里之前
             folds_done += 1
             r_true.extend(y_arr[te].tolist())
@@ -408,7 +408,7 @@ def permutation_test(X, y, *, cv_matrix=None, cv_top_n=None,
 
 def _bootstrap_auc_ci(y_true, scores, *, n_boot: int | None = None,
                       seed: int | None = None) -> dict | None:
-    """池化 AUC 的 95% bootstrap 置信区间(优化期 A3)。
+    """池化 AUC 的 95% bootstrap 置信区间。
 
     重采样单位是 (打分, 标签) **配对**——按类别分层、类内有放回;每次重采样
     算一个 AUC,取 2.5/97.5 分位为 CI。分层保证每个 replicate 两类都在(单类
@@ -492,7 +492,7 @@ def run_ml_screening(X: pd.DataFrame, y, bootstrap_rounds: int | None = None,
             "表达矩阵通常基因数 >> 样本数,请确认 X 已转置为样本×基因")
     dup_cols = X.columns[X.columns.duplicated()]
     if len(dup_cols):
-        # 入口防呆(2026-11 P0-C):重复基因列会在 ML 阶段以难懂的库错误崩溃,
+        # 入口防呆:重复基因列会在 ML 阶段以难懂的库错误崩溃,
         # 且发生在 DEG 已算完之后。上游必须聚合去重(参见 ml_pipeline 的均值口径)
         raise RuntimeError(
             f"ML 输入矩阵存在重复基因列(共 {len(dup_cols)} 个,如 "
@@ -507,7 +507,7 @@ def run_ml_screening(X: pd.DataFrame, y, bootstrap_rounds: int | None = None,
     freq, n_boot_done = bootstrap_stability(X, y, rounds, seed)
     auc, y_true, scores, cv_mode, auc_list, fold_stats = crossval_roc(
         X, y, seed, cv_matrix=cv_matrix, cv_top_n=cv_top_n, repeats=repeats)
-    # 池化 AUC 的 95% bootstrap CI(优化期 A3):全部折失败时 auc=NaN,CI 同步为 None
+    # 池化 AUC 的 95% bootstrap CI:全部折失败时 auc=NaN,CI 同步为 None
     auc_ci = None if np.isnan(auc) else _bootstrap_auc_ci(y_true, scores, seed=seed)
 
     genes = list(X.columns)
@@ -525,7 +525,7 @@ def run_ml_screening(X: pd.DataFrame, y, bootstrap_rounds: int | None = None,
         + config.ML_CONSENSUS_FREQ_W * consensus["mean_freq"])
     consensus = consensus.sort_values("consensus_score", ascending=False)
 
-    # 算法间一致性(Spearman 秩相关均值):六算法高度相关 → 共识稳健(方案 §4.3)
+    # 算法间一致性(Spearman 秩相关均值):六算法高度相关 → 共识稳健
     import warnings
 
     from scipy.stats import ConstantInputWarning, spearmanr
@@ -545,7 +545,7 @@ def run_ml_screening(X: pd.DataFrame, y, bootstrap_rounds: int | None = None,
         "n_case": int(np.asarray(y).sum()), "n_control": int(len(y) - int(np.asarray(y).sum())),
         "bootstrap_rounds": int(rounds), "bootstrap_rounds_done": int(n_boot_done),
         "cv_mode": cv_mode,
-        # 折审计(优化期 A2):失败折不计入 AUC,done<total 表示池化 AUC 的
+        # 折审计:失败折不计入 AUC,done<total 表示池化 AUC 的
         # 样本基础缩水,summary/页面应可追溯(与 bootstrap_rounds_done 同惯例)
         "cv_folds_done": int(fold_stats["folds_done"]),
         "cv_folds_total": int(fold_stats["folds_total"]),
@@ -562,15 +562,15 @@ def run_ml_screening(X: pd.DataFrame, y, bootstrap_rounds: int | None = None,
                     if auc_list and not all(np.isnan(auc_list)) else None),
         "cv_sd": (round(float(np.nanstd(auc_list, ddof=1)), 4)
                   if len(auc_list) > 1 and not all(np.isnan(auc_list)) else None),
-        "cv_auc": None if np.isnan(auc) else round(auc, 4),  # NaN → null(合法 JSON,审核 BUG-6)
-        # 95% bootstrap CI(优化期 A3):只配池化口径的 cv_auc;论文引用格式
+        "cv_auc": None if np.isnan(auc) else round(auc, 4),  # NaN → null(合法 JSON)
+        # 95% bootstrap CI:只配池化口径的 cv_auc;论文引用格式
         # "AUC=x (95% CI a–b)",点估计与区间同源同口径
         "cv_auc_ci": auc_ci,
         "seed": seed, "top_k_rule": _top_k(X.shape[1]),
         "consensus_weights": {"rank": config.ML_CONSENSUS_RANK_W,
                               "freq": config.ML_CONSENSUS_FREQ_W},
         # 小样本 LOOCV 下个别算法重要性可能恒定(rho=NaN):nan 安全统计,
-        # 全 NaN 时置 None(审查随二期 counts 路径发现)
+        # 全 NaN 时置 None
         "algo_spearman_mean": round(float(np.mean(pairs)), 4) if pairs else None,
         "algo_spearman_min": round(float(np.min(pairs)), 4) if pairs else None,
         "boruta_iter_full": _BORUTA_ITER_FULL, "boruta_iter_boot": _BORUTA_ITER_BOOT,
@@ -603,7 +603,7 @@ def _read_ranked_csv(path: str) -> pd.DataFrame:
     """读平台排序 CSV(gene 列 + 分数列),返回 gene|score|rank;格式不识别时报可读错误。
     同一基因多行(多探针/多转录本)时取最高分——与 enrichment_gsea.build_ranked_list
     的 groupby.max 同一口径;不去重会让 build_shortlist 的 set_index("gene") 产生
-    重复索引,map 阶段抛 InvalidIndexError,ML 已算完的共识全盘作废(2026-11 P0-D)。"""
+    重复索引,map 阶段抛 InvalidIndexError,ML 已算完的共识全盘作废。"""
     df = pd.read_csv(path, encoding="utf-8-sig")
     gene_col = next((c for c in df.columns
                      if str(c).strip().lower() in ("gene", "target", "symbol",
@@ -629,9 +629,9 @@ def build_shortlist(consensus: pd.DataFrame, deg: pd.DataFrame,
     """共识 ∩ DEG 显著 ∩ 平台排序 → shortlist + 收缩漏斗。
 
     DEG 无显著基因时回退到预过滤池(分支记录在 funnel);
-    ranked_csvs 为空时输出两列降级版(方案 §2 边界);
+    ranked_csvs 为空时输出两列降级版;
     evidence_scope:样本来源标注(细胞系/组织,承 geo.sample_source_label 检索
-    启发式,方案 §4.3 列清单)——湿实验全为细胞模型,组织数据的证据迁移有折扣,
+    启发式)——湿实验全为细胞模型,组织数据的证据迁移有折扣,
     排优先级时需可见;None → 「未标注」(本地矩阵等无数据集元数据的来源)。
     funnel 含 dropped_genes 列:每层被筛掉的基因名(共识序,分号分隔),
     供"交集为 0/极小"时逐层排查与答辩追溯;首层截断除外(明细在共识全表)。
@@ -662,7 +662,7 @@ def build_shortlist(consensus: pd.DataFrame, deg: pd.DataFrame,
     hit_cols = ["in_deg_sig"] + [f"in_{n}" for n in ranked]
     sl["evidence_count"] = sl[hit_cols].sum(axis=1)
 
-    # 每层漏掉谁可追溯(方案 §4.3):漏斗只记数字无法排查"交集为何 0/极小"
+    # 每层漏掉谁可追溯:漏斗只记数字无法排查"交集为何 0/极小"
     # (DEG 卡太严?平台排序 CSV 基因命名对不上?),按共识序记录每层被筛掉的基因名;
     # 首层截断外的基因量大且本就有全表,指向 ml_consensus_scores.csv 不在此罗列
     cur_genes = list(sl["gene"])
@@ -704,7 +704,7 @@ def write_roc_png(path: str, y_true, scores, title: str, ci: dict | None = None)
     fpr, tpr, _ = roc_curve(y_true, scores)
     from sklearn.metrics import roc_auc_score
     auc = roc_auc_score(y_true, scores)
-    # CI 上图(A3):图自证可信度,报告/论文直接引用标题不必翻 summary。
+    # CI 上图:图自证可信度,报告/论文直接引用标题不必翻 summary。
     # CI 独立成第二行:并排一行在 4.2in 图宽下超界(GSE281291 实测溢出)
     ci_line = ""
     if ci and ci.get("ci_lower") is not None:

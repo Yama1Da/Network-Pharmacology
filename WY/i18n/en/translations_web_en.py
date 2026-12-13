@@ -1,6 +1,5 @@
 """Front-end template texts, English dictionary (TEXT_WEB_EN): vue-i18n message
-source (web.* namespace). Moved into this package in 2026-11 (thin-shell refactor
-of tools/export_i18n_json.py) to live alongside the core dictionary
+source (web.* namespace). Lives alongside the core dictionary
 translations_zh.py (consumed by backend t()).
 
 ★ This file is the single place to edit front-end UI strings (nav / tables /
@@ -161,7 +160,7 @@ TEXT_WEB_EN = {
     "web.data.status_fail": "Failed to read the interactome status",
     "web.data.built_flash": "Interactome built: {nodes} nodes / {edges} edges",
     "web.data.built_cleaned": ", cleaned {n} old cache entries",
-    # PK-DB mirror (exposure data for reachability, phase 2)
+    # PK-DB mirror (exposure data for reachability)
     "web.data.pk_label": "PK-DB mirror (exposure data for reachability)",
     "web.data.pk_built": "{studies} studies · {tsv} tables · built {at} ({age} days ago)",
     "web.data.pk_norm": "normalization cache v{v} · {c} name conflicts (ledger archived)",
@@ -182,7 +181,7 @@ TEXT_WEB_EN = {
     "web.data.pk_failures": "{n} studies failed this run (404s not counted; retry fetches only the failed ones)",
     "web.data.pk_missing_studies": "{n} studies have no published file set upstream (404 dangling refs) — not a mirror failure, tracked separately",
     "web.data.pk_retry_btn": "Retry",
-    # ---- Synergy prediction (phase 2 placeholder page) ----
+    # ---- Synergy prediction (placeholder page) ----
     "web.synergy.kicker": "SYNERGY PREDICTION",
     "web.synergy.title": "Synergy Prediction",
     "web.synergy.sub": "Network-separation synergy prediction · target concentration reachability annotation",
@@ -194,7 +193,7 @@ TEXT_WEB_EN = {
     "web.synergy.ph_disease": "e.g. type 2 diabetes; leave empty for geometry only",
     "web.synergy.param_n_label": "Target set truncation N",
     "web.synergy.param_n_full": "Full",
-    "web.synergy.param_n_hint": "Full merged sets sit at the noise floor (2026-11-18 evidence); 50–100 recommended",
+    "web.synergy.param_n_hint": "Full merged sets sit at the noise floor; 50–100 recommended",
     "web.synergy.param_perm_label": "Permutation rounds",
     "web.synergy.param_perm_hint": "More rounds = stabler p, linearly slower (~2–3 min at 50, ~8–15 min at 200)",
     "web.synergy.run_btn": "Run synergy prediction",
@@ -247,29 +246,29 @@ TEXT_WEB_EN = {
     "web.synergy_results.replay_done": "Synergy form prefilled — press Run to reproduce",
     "web.synergy_results.power_tag": "low power",
     "web.synergy_results.load_fail": "Failed to load runs: {msg}",
-    # ---- v1.2 E6 reachability (2026-11-25): four independent tiers, unknown ≠ unreachable ----
+    # ---- v1.2 E6 reachability: four independent tiers, unknown ≠ unreachable ----
     "web.synergy_results.reach_tag": "reachability A {a} / B {b}",
     "web.synergy_results.high_conf_tag": "high-conf",
     "web.synergy.reach_tier_reachable": "reachable",
     "web.synergy.reach_tier_partial": "partial",
     "web.synergy.reach_tier_unknown": "exposure unknown",
     "web.synergy.reach_tier_unreachable": "unreachable",
-    # ---- W7 reachability annotation columns (2026-11-25): home tables + analysis hub table; filter defaults to all ----
+    # ---- reachability annotation columns: home tables + analysis hub table; filter defaults to all ----
     "web.reach.col": "reachability",
-    "web.reach.filter": "Reachability filter (default: all, preserves phase-1 behavior)",
+    "web.reach.filter": "Reachability filter (default: all)",
     "web.reach.filter_all": "reachability: all",
     "web.reach.filter_partial_up": "partial & above",
     "web.reach.filter_reachable": "reachable only",
     "web.reach.filter_judged": "judged only (exclude unknown)",
     # unknown split by true cause: no_exposure = exposure unknown (reuses web.synergy.reach_tier_unknown), no_activity = activity unknown
     "web.reach.tier_no_activity": "activity unknown",
-    # ---- W7 exposure-constrained rank comparison (2026-11-27): gate max(5, ceil(5%×N)); weights provisional until 1.7 calibration ----
+    # ---- exposure-constrained rank comparison: gate max(5, ceil(5%×N)) ----
     "web.analysis.reach_cmp_title": "Before vs after exposure-weighted ranking",
-    "web.analysis.reach_cmp_hint": "Before = phase-1 equal-weight RWR (drug targets as seeds); after = same score × tier weight w(R); see the panel for conclusions",
+    "web.analysis.reach_cmp_hint": "Before = equal-weight RWR (drug targets as seeds); after = same score × tier weight w(R); see the panel for conclusions",
     "web.analysis.reach_cmp_gate": "Judged {judged}/{total}: insufficient evidence, ranking left unweighted",
-    # ---- Phase-2 Module C: multi-method disease module consensus (2026-11-28): three methods, same input, Borda;
-    #      2026-12-13 size semantics changed from "total module size N" to "genes added per method K" (ledger B16);
-    #      web n_perms defaults to 0, full perms stay in CLI/benchmark; "fill" never replaces by default (plan §4.4) ----
+    # ---- Module C: multi-method disease module consensus: three methods, same input, Borda;
+    #      size semantics = "genes added per method K" (not total module size N);
+    #      web n_perms defaults to 0, full perms stay in CLI/benchmark; "fill" never replaces by default ----
     "web.analysis.consensus_title": "Multi-method consensus",
     "web.analysis.consensus_hint": "RWR / DIAMOnD / neighbor expansion run on the same input, each adding K genes; consensus score = mean rank across methods (Borda); captured by ≥k methods marks a gene as consistent. The table is the full consensus table (seeds first).",
     "web.analysis.consensus_verdict": "Consensus is not guaranteed to beat single methods; use it as a safeguard against method choice; the consistent badge is unaffected.",

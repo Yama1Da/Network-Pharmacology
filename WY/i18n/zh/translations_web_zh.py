@@ -1,6 +1,5 @@
 """前端模板文案·中文词典(TEXT_WEB_ZH):vue-i18n 消息源(web.* 命名空间)。
-2026-11 薄壳化:自 tools/export_i18n_json.py 迁入本包,与 core 词典
-translations_zh.py(后端 t() 取词)同居 WY/i18n。
+与 core 词典 translations_zh.py(后端 t() 取词)同居 WY/i18n。
 
 ★ 本文件是前端界面文案的唯一改写处(导航/表格/提示/按钮……):
   改完执行  python -m WY.tools.export_i18n_json
@@ -9,10 +8,9 @@ translations_zh.py(后端 t() 取词)同居 WY/i18n。
 """
 TEXT_WEB_ZH = {
     # ---- 导航 ----
-    # 顶栏只留 直达项 + 两个下拉组(分组/条目名 2026-11-18 起用本文件 web.nav.* 词条,
-    # 不再复用后端词典的 app.popover_* / app.btn_*);
+    # 顶栏只留 直达项 + 两个下拉组(分组/条目名用本文件 web.nav.* 词条);
     # 收藏 / ML 结果 / 分析产物目录为从属页,入口在各自宿主页顶部(web.nav.*_link);
-    # 背景数据库(原数据管理)入信息来源管理组(2026-11-17 迁移)。
+    # 背景数据库入信息来源管理组。
     "web.nav.home": "主页",
     "web.nav.logs": "日志",
     "web.nav.settings": "设置",
@@ -162,7 +160,7 @@ TEXT_WEB_ZH = {
     "web.data.status_fail": "互作组状态读取失败",
     "web.data.built_flash": "背景互作组构建完成:{nodes} 节点 / {edges} 边",
     "web.data.built_cleaned": ",清理旧版本缓存 {n} 项",
-    # PK-DB 镜像(浓度可达性数据底座,二期)
+    # PK-DB 镜像(浓度可达性数据底座)
     "web.data.pk_label": "PK-DB 镜像(浓度可达性数据底座)",
     "web.data.pk_built": "{studies} 研究 · {tsv} 源表 · 构建于 {at}(已 {age} 天)",
     "web.data.pk_norm": "归一化缓存 v{v} · 查名冲突 {c} 名(台账已归档)",
@@ -183,11 +181,11 @@ TEXT_WEB_ZH = {
     "web.data.pk_failures": "本次镜像失败 {n} 个研究(404 缺失不计;重试只补失败项,已成功的不重拉)",
     "web.data.pk_missing_studies": "另有 {n} 个研究上游文件集缺失(404 悬空引用)—— 非镜像故障,已单独立账",
     "web.data.pk_retry_btn": "重试",
-    # ---- 协同预测(二期占位页) ----
+    # ---- 协同预测(占位页) ----
     "web.synergy.kicker": "SYNERGY PREDICTION",
     "web.synergy.title": "协同预测",
     "web.synergy.sub": "网络分离度协同预测 · 靶点浓度可达性标注",
-    "web.synergy.building": "建设中 —— 协同预测引擎二期开发中;上线后在此完成药物对网络分离度分析与浓度可达性标注。",
+    "web.synergy.building": "建设中 —— 协同预测引擎开发中;上线后在此完成药物对网络分离度分析与浓度可达性标注。",
     # ---- 协同预测页:表单/参数/阶段/错误(后端错误按稳定令牌映射,见 api/synergy.py) ----
     "web.synergy.form_drug_a": "药物 A",
     "web.synergy.form_drug_b": "药物 B",
@@ -195,7 +193,7 @@ TEXT_WEB_ZH = {
     "web.synergy.ph_disease": "如 type 2 diabetes;留空只算几何分离度",
     "web.synergy.param_n_label": "靶点集截断 N",
     "web.synergy.param_n_full": "全量",
-    "web.synergy.param_n_hint": "全量合并集信号在噪声线(2026-11-18 实证),建议 50–100",
+    "web.synergy.param_n_hint": "全量合并集信号在噪声线,建议 50–100",
     "web.synergy.param_perm_label": "置换轮数",
     "web.synergy.param_perm_hint": "越多 p 值越稳、耗时线性增长(50 轮约 2–3 分钟,200 轮约 8–15 分钟)",
     "web.synergy.run_btn": "运行协同预测",
@@ -248,29 +246,29 @@ TEXT_WEB_ZH = {
     "web.synergy_results.replay_done": "已回填协同预测页表单——直接点运行即可复现",
     "web.synergy_results.power_tag": "功效受限",
     "web.synergy_results.load_fail": "运行清单读取失败:{msg}",
-    # ---- v1.2 E6 可达性(2026-11-25):四档独立,"暴露未知"≠"不可达" ----
+    # ---- v1.2 E6 可达性:四档独立,"暴露未知"≠"不可达" ----
     "web.synergy_results.reach_tag": "可达性 A {a} / B {b}",
     "web.synergy_results.high_conf_tag": "高置信",
     "web.synergy.reach_tier_reachable": "可达",
     "web.synergy.reach_tier_partial": "部分可达",
     "web.synergy.reach_tier_unknown": "暴露未知",
     "web.synergy.reach_tier_unreachable": "不可达",
-    # ---- W7 可达性标注列(2026-11-25):主页三表 + 分析页 hub 表;过滤默认"全部"保一期 ----
+    # ---- 可达性标注列:主页三表 + 分析页 hub 表;过滤默认"全部" ----
     "web.reach.col": "可达性",
-    "web.reach.filter": "可达性过滤(默认全部,保一期行为)",
+    "web.reach.filter": "可达性过滤(默认全部)",
     "web.reach.filter_all": "可达性:全部",
     "web.reach.filter_partial_up": "部分及以上",
     "web.reach.filter_reachable": "仅可达",
     "web.reach.filter_judged": "仅已判档(排除未知)",
     # unknown 档按真因拆词:no_exposure=暴露未知(复用 web.synergy.reach_tier_unknown),no_activity=活性未知
     "web.reach.tier_no_activity": "活性未知",
-    # ---- W7 暴露约束前后排序对比(招牌图,2026-11-27):门槛 max(5, ceil(5%×N)),权重 1.7 校准前临时口径 ----
+    # ---- 暴露约束前后排序对比:门槛 max(5, ceil(5%×N)) ----
     "web.analysis.reach_cmp_title": "暴露约束前后排序对比(可达性加权)",
-    "web.analysis.reach_cmp_hint": "前 = 一期等权 RWR 排序(药物靶点为种子);后 = 同一得分 × 可达性档位权重 w(R);完整结论见图右栏",
+    "web.analysis.reach_cmp_hint": "前 = 等权 RWR 排序(药物靶点为种子);后 = 同一得分 × 可达性档位权重 w(R);完整结论见图右栏",
     "web.analysis.reach_cmp_gate": "判档 {judged}/{total}:证据不足,排序不加权",
-    # ---- 二期模块C:疾病模块多方法一致性(2026-11-28):三方法同输入 Borda 共识;
-    #      2026-12-13 规模口径由"模块总规模 N"改为"每方法新增数 K"(台账 B16);
-    #      网页 n_perms 默认 0,全量档留 CLI/基准层;「填入」默认不替换(方案 §4.4) ----
+    # ---- 模块C:疾病模块多方法一致性:三方法同输入 Borda 共识;
+    #      规模口径 = 每方法新增数 K(非模块总规模 N);
+    #      网页 n_perms 默认 0,全量档留 CLI/基准层;「填入」默认不替换 ----
     "web.analysis.consensus_title": "多方法一致性",
     "web.analysis.consensus_hint": "RWR / DIAMOnD / 近邻度扩张 三方法同一输入、各自新增 K 个基因,共识分 = 所属方法平均秩(Borda);被 ≥k 种方法捞入标记为「一致」。下表为完整共识表(种子在前)。",
     "web.analysis.consensus_verdict": "共识不保证优于单方法，作选型保险用；「一致」标记不受影响。",

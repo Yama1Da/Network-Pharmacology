@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 运行日志(阶段 1):级别切换 + 按天日志文件清单与内容查看。
+/** 运行日志:级别切换 + 按天日志文件清单与内容查看。
  * 骨架(顶栏/幕布/页脚)由 App 提供,样式见 styles/screen.css。 */
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -58,7 +58,7 @@ async function setLevel(next: 'INFO' | 'DEBUG'): Promise<void> {
 }
 
 function refresh(): void {
-  // 内容缓存必须随刷新失效(2026-11 审计 M4):已展开的日志命中旧缓存会让
+  // 内容缓存必须随刷新失效:已展开的日志命中旧缓存会让
   // "刷新"后看到的仍是几分钟前的内容,Debug 验证场景必然踩中。
   contents.value = {}
   void loadFiles()

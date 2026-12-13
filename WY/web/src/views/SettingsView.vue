@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 设置(App.py 齿轮职责的 TS 化,四栏侧边栏,排版对齐旧 Analysis settings):
+/** 设置(App.py 齿轮职责的 TS 化,四栏侧边栏):
  * ① 数据来源(抓取规模/STRING 版本) ② 分析算法(降噪阈值/ChEMBL 黑名单)
  * ③ 分子对接(口袋阈值/Vina·Open Babel 路径) ④ 通用设置(密钥/CLI 产物目录)。
  * 密钥与路径走 save_api_env(白名单+消毒+set_key+运行时回填);分析参数走
@@ -67,7 +67,7 @@ onMounted(() => void load().catch(() => flash(t('web.settings.read_fail'))))
           <p v-if="notice" class="notice">{{ notice }}</p>
         </Transition>
 
-        <!-- 四栏组件(KeepAlive 缓存实例:未保存的修改切栏不丢,同拆分前 ref 存活语义) -->
+        <!-- 四栏组件(KeepAlive 缓存实例:未保存的修改切栏不丢) -->
         <KeepAlive>
           <!-- ============ ① 数据来源 ============ -->
           <SettingsSourcesSection v-if="active === 'sources'" :snapshot="snapshot" @saved="onSaved" />
@@ -92,7 +92,7 @@ onMounted(() => void load().catch(() => flash(t('web.settings.read_fail'))))
   align-items: flex-start;
   gap: 48px;
 }
-/* 侧边栏:旧版单选列表的极简化(圆点指示,文字开关) */
+/* 侧边栏:极简化(圆点指示,文字开关) */
 .side {
   flex: none;
   width: 132px;
@@ -141,7 +141,7 @@ onMounted(() => void load().catch(() => flash(t('web.settings.read_fail'))))
   min-width: 0;
 }
 
-/* 栏内容已拆入 Settings*Section 子组件:.sec/.opt-grid/.chip/.save-note 等
+/* 栏内容在 Settings*Section 子组件内:.sec/.opt-grid/.chip/.save-note 等
  * 基础控件类上提 screen.css(供四栏共用);.field/.lv/.bar-btn 相对全站基础版
  * 的紧凑变体(尺寸/间距)经 :deep 穿透到子组件,不影响其他页面的全局版。 */
 .content :deep(.field) {

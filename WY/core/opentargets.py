@@ -13,7 +13,6 @@ from .text_utils import remember_name_mapping, safe_round
 OPENTARGETS_API_URL = "https://api.platform.opentargets.org/api/v4/graphql"
 
 # 进程内成功结果 memo:只记成功抓取的结果,网络失败不缓存(下次自动重试)。
-# 原实现用 @st.cache_data,失败返回的空表也被记忆化,直到重启前同一疾病永不重试。
 _success_memo: dict[tuple, pd.DataFrame] = {}
 _memo_lock = threading.Lock()
 
@@ -216,7 +215,7 @@ def get_disease_targets(disease_name: str, need_rows: int | None = None) -> pd.D
 
 def invalidate_disease_targets_cache(disease_name: str) -> None:
     """失效指定疾病名的进程内 memo,供管理页强制更新前调用。
-    只清该名称的条目,不影响其他疾病(旧实现 .clear() 全量清空,会在批量更新时
+    只清该名称的条目,不影响其他疾病(全量清空会在批量更新时
     干扰其他会话/疾病正在使用的缓存)。
     """
     name = str(disease_name)
@@ -228,8 +227,7 @@ def invalidate_disease_targets_cache(disease_name: str) -> None:
 def fetch_disease_targets_refresh(name: str, cache_hours=None) -> tuple[pd.DataFrame, str]:
     """来源管理页"强制更新"的 OpenTargets 抓取器(refresh_cache_file 约定签名)。
     先失效该疾病名的进程内 memo:来源文件已被 refresh_cache_file 移到 .bak,
-    失效后本次必然重新联网抓取。旧实现 .clear() 清空全部疾病的缓存,又在
-    批量更新的线程池里并发调用,会把其他会话正在用的疾病缓存一起清掉。
+    失效后本次必然重新联网抓取。
     返回 (表, 状态):带状态变体,请求失败(failed)与查无疾病(empty)分开上报,
     不把网络故障误报成 0 靶点。"""
     invalidate_disease_targets_cache(name)

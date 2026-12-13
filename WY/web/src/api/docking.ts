@@ -1,10 +1,10 @@
-/** 分子对接(阶段 3b):sid 会话驱动的多步流程(source → 结构/受体 → box → run → save),
+/** 分子对接:sid 会话驱动的多步流程(source → 结构/受体 → box → run → save),
  * 端点与 api/docking.py 一一对应;载荷类型内联在方法签名上(无独立具名类型)。 */
 
 import { json, jsonWithDetail, post } from './http'
 import type { Row } from './types'
 
-/** Step 1 产物的事件载荷类型(Phase 4 D4 拆分后 DockingView 与
+/** Step 1 产物的事件载荷类型(DockingView 与
  * DockingSourcePanel 跨文件共享):来源摘要(s1)与结构筛选结果。 */
 export interface DockingSourceSummary {
   drug: string

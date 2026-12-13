@@ -1,25 +1,23 @@
-"""疾病模块多方法一致性(二期方案 §4.4 工程落点:API 层,数据网络页面板后端)。
+"""疾病模块多方法一致性(API 层,数据网络页面板后端)。
 
 core/disease_modules.py 的三方法 + Borda 共识在网页侧的入口:POST 发起 jobs
 异步任务,前端经通用 /api/jobs/{job_id} 轮询(同 rerun-modules 模式)。产物落
 当前分析运行目录({prefix}_consensus_targets.csv / _consensus_methods.csv /
 _consensus_significance.csv),运行目录全量文件机制让它们自动进下载产物列表。
 
-扩张规模口径(2026-12-13 起):参数 k_add = 每个方法新增的基因数 K,模块规模 =
-落在 LCC 的种子数 + K,与种子集大小无关。此前参数 n = 模块总规模(上限 300),
-靶点数 ≥ 300 的疾病三方法零扩张、一致子集即种子本身(本机 20 个疾病缓存里
-16 个踩中,台账 B16);现在传 n 一律 400——旧前端缓存发的请求不被静默改义。
-n 口径只留给 benchmark/consensus_ablation.py(直接走 core,不经本端点)。
+扩张规模口径:参数 k_add = 每个方法新增的基因数 K,模块规模 =
+落在 LCC 的种子数 + K,与种子集大小无关。传旧参数 n(模块总规模口径)
+一律 400——旧前端缓存发的请求不被静默改义;n 口径只留给
+benchmark/consensus_ablation.py(直接走 core,不经本端点)。
 返回完整共识表(种子在前、新增基因在后),不截断行数:界面长度由前端表格的
-内部滚动框控制(2026-12-13 负责人定:此前按 _ROWS_CAP 截断是为了不让页面变长,
-但种子恒排表首,靶点数 ≥ 上限的疾病截断后拿到的全是种子行)。
+内部滚动框控制(种子恒排表首,截断会把靶点数大的疾病砍成只剩种子行)。
 
 分层与性能红线:
 - 与主管线 run_ppi_analysis 完全解耦——DIAMOnD 真实图单次扩张分钟级,置换检验
   = perms × 三方法各一次完整扩张,绝不允许进每次分析的主链路;
 - 网页默认 n_perms=0(跳过置换检验),交互场景上限 200;RWR_NULL_PERMS=200 全量
   档位留给 CLI 与基准层(模块 docstring 成本注记同源);
-- 种子来源(方案 §4.1:种子集 = 疾病靶点集 T_D):names 模式取
+- 种子来源(种子集 = 疾病靶点集 T_D):names 模式取
   get_disease_targets_merged 疾病侧四源整合全集(分析刚跑过,缓存必命中);
   genes 模式取运行目录 {prefix}_query_genes.csv(gene 列,与本次分析完全同一份,
   表单文本可能已被用户改过,以落盘产物为准),该文件在未启用 RWR 扩展的分析里
@@ -43,7 +41,7 @@ router = APIRouter()
 
 # 网页交互场景的参数边界:K = 每个方法新增的基因数,上限钉死 300——DIAMOnD
 # 逐步扩张,单步成本随种子数增长,交互场景要钉死耗时上限;permutation 上限
-# 同旧(零分布 = perms × 逐步扩张,真实图分钟级起,200 全量属 CLI/基准层档位)
+# 200(零分布 = perms × 逐步扩张,真实图分钟级起,200 全量属 CLI/基准层档位)
 _K_MIN, _K_MAX = 1, 300
 _PERMS_MAX = 200
 # 交集外基因清单上限(计数恒为真值,清单截断防载荷膨胀)
@@ -58,7 +56,7 @@ class ConsensusBody(BaseModel):
     disease: str = ""
     genes_text: str = ""          # genes 模式 query_genes.csv 缺失时的兜底解析源
     k_add: int | None = None      # 每个方法新增的基因数 K,None = 默认(config.MODULE_EXPAND_K)
-    n: int | None = None          # 已废弃的模块总规模口径(2026-12-13 由 k_add 取代):传了即 400
+    n: int | None = None          # 已废弃的模块总规模口径:传了即 400
     k: int | None = None          # 一致性标记 k,None = config.CONSENSUS_MIN_METHODS
     n_perms: int | None = 0       # 置换检验次数,网页默认 0 = 跳过
 
@@ -170,7 +168,7 @@ def modules_consensus(body: ConsensusBody) -> dict:
             return {"ok": False, "reason": str(exc)}
         progress(fraction=0.15,
                  text=f"three-method expansion (rwr/diamond/neighbor), seeds={len(seeds)}")
-        # 默认值走 config 与方案定稿值的一致性校验(_plan_or_config,同 core)
+        # 默认值走 _plan_or_config 与核心内置参考值的一致性校验(同 core)
         k_add = int(_module_k(body.k_add))
 
         def _on_step(method: str, done: int, total: int) -> None:
@@ -192,7 +190,7 @@ def modules_consensus(body: ConsensusBody) -> dict:
             os.path.join(directory, f"{body.prefix}_consensus_targets.csv"))
         if cons_path:
             written.append(os.path.basename(cons_path))
-        # 三方法成员长表(method,rank,gene;秩从 1 起,陷阱#5 同 CLI 口径)
+        # 三方法成员长表(method,rank,gene;秩从 1 起,与 CLI 同口径)
         methods_df = pd.DataFrame(
             [{"method": m, "rank": r, "gene": g}
              for m in ("rwr", "diamond", "neighbor")

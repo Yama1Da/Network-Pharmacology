@@ -1,8 +1,7 @@
 /** fetch 解包与请求原语:api/ 各域模块与组装层 api.ts 共用。 */
 
 /** 统一响应解包:失败时优先取 FastAPI 的 detail 文本(设置校验、来源校验等都
- * 写成了人话,只在状态码上断掉会让用户看到裸 "HTTP 400"),取不到再退回状态码
- * (2026-11 审计 M5:原 json() 丢弃 detail,全端点 4xx 只剩 "HTTP 400")。 */
+ * 写成了人话,只在状态码上断掉会让用户看到裸 "HTTP 400"),取不到再退回状态码。 */
 export async function json<T>(r: Response): Promise<T> {
   if (!r.ok) {
     let detail = ''
@@ -16,7 +15,7 @@ export async function json<T>(r: Response): Promise<T> {
   return (await r.json()) as T
 }
 
-/** 兼容别名:detail 提取已并入 json(),所有端点统一受益。 */
+/** 兼容别名:等价于 json()。 */
 export const jsonWithDetail = json
 
 export async function post<T>(url: string, body: unknown): Promise<T> {

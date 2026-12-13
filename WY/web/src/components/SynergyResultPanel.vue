@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /** 协同结果渲染面板(契约 synergy.v1.2):SynergyView 与协同分析结果页两处复用。
- * 措辞红线(§1.3):三枚举只述几何事实,禁译"协同/拮抗";|z_sep|<1 附弱信号提示。
- * v1.2 E6:可达性四档为药理学事实,同样不做协同/拮抗断言;"暴露未知"独立态,
- * 不得与"不可达"合并显示(§2 HomeView 行);fub 保守上界随行标注"可能高估"。
+ * 措辞红线:三枚举只述几何事实,禁译"协同/拮抗";|z_sep|<1 附弱信号提示。
+ * 可达性四档为药理学事实,同样不做协同/拮抗断言;"暴露未知"独立态,
+ * 不得与"不可达"合并显示;fub 保守上界随行标注"可能高估"。
  * 深色适配:色值全走 var(--c-*),无硬编码。 */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -21,7 +21,7 @@ const labelText = computed(() => {
   return m[props.result.geometry_label] ?? props.result.geometry_label
 })
 
-/* 弱信号(2026-11-18 实证:宽靶点集/噪声线附近标签随符号翻转):零分布退化或 |z_sep|<1 */
+/* 弱信号(实证:宽靶点集/噪声线附近标签随符号翻转):零分布退化或 |z_sep|<1 */
 const weakHint = computed(() => {
   const s = props.result.separation
   return s.null.z === null || Math.abs(s.null.z) < 1
@@ -55,10 +55,10 @@ const proxRows = computed(() => {
   return rows
 })
 
-/* ---- v1.2 E6 可达性块(null = 未挂载/缓存未就绪/旧档,整节不渲染) ---- */
+/* ---- 可达性块(null = 未挂载/缓存未就绪/旧档,整节不渲染) ---- */
 const reach = computed(() => props.result.reachability ?? null)
 
-/* unknown 按真因拆词(2026-11-25):no_activity=活性未知,其余 unknown=暴露未知 */
+/* unknown 按真因拆词:no_activity=活性未知,其余 unknown=暴露未知 */
 const tierText = (tier: string | null | undefined, reason?: string | null): string => {
   if (tier === 'unknown' && reason === 'no_activity') return t('web.reach.tier_no_activity')
   const m: Record<string, string> = {
@@ -82,8 +82,8 @@ const drugLine = (d: SynergyReachDrug | undefined): string => {
   return parts.join(' · ')
 }
 
-/* 兜底标记(契约 v1.1):exposure.synonym_fallback_sid 非空 = 数据取自同义兄弟
- * 节点(主 sid 无暴露记录时的台账兜底)——JSON 已存,界面必须可见才算"显式" */
+/* 兜底标记:exposure.synonym_fallback_sid 非空 = 数据取自同义兄弟
+ * 节点(主 sid 无暴露记录时的兜底)——JSON 已存,界面必须可见才算"显式" */
 const fallbackSids = computed(() => ({
   a: reach.value?.drug_a?.exposure?.synonym_fallback_sid ?? null,
   b: reach.value?.drug_b?.exposure?.synonym_fallback_sid ?? null

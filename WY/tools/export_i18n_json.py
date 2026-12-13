@@ -22,7 +22,7 @@ from WY.i18n.en.translations_web_en import TEXT_WEB_EN
 from WY.i18n.zh.translations_web_zh import TEXT_WEB_ZH
 from WY.i18n.zh.translations_zh import TEXT_ZH
 
-WEB_ZH, WEB_EN = TEXT_WEB_ZH, TEXT_WEB_EN  # 旧名别名:键集断言沿用历史称呼
+WEB_ZH, WEB_EN = TEXT_WEB_ZH, TEXT_WEB_EN  # 兼容别名:既有键集断言引用旧名
 
 WEB_I18N = {"zh": WEB_ZH, "en": WEB_EN}
 

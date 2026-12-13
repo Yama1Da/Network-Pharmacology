@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Step 6 结果与归档(Phase 4 D1 自 DockingView 拆出):构象选择、结论、归档
+/** Step 6 结果与归档:构象选择、结论、归档
  * 防重复签名、3D 视图(py3Dmol iframe)与互作表。poseSel 由壳层持有经 v-model
  * 双向——Step 5 得分表行点击与本面板构象下拉共写一个值;受体 pdb_id 与对接
  * 轮次经 props 参与归档签名,任一变化重新允许归档。expose clear() 供壳层
@@ -122,7 +122,7 @@ async function save3d(): Promise<void> {
       { pose: props.poseSel, caption, cutoff: cutoff.value })
     props.flash(t('web.docking.saved_3d', { rel: r.artifact_rel,
                                              offline: r.offline_ok ? t('web.docking.offline_ok') : t('web.docking.offline_no') }))
-    // 保存进结果目录的同时把 HTML 直接下载到本地(对齐旧版"下载交互式 3D 视图")
+    // 保存进结果目录的同时把 HTML 直接下载到本地
     const a = document.createElement('a')
     a.href = artifactsUrl(r.artifact_rel, true)
     a.click()
@@ -134,8 +134,8 @@ async function save3d(): Promise<void> {
 }
 
 /* 壳层编排位:受体/数据源变更后清掉本步旧结果(归档、结论、3D 与互作都绑定
- * 具体受体与具体一轮对接)。drugName/diseaseName 与 lastSavedSig 不清,与原
- * DockingView 的两处 reset 保持一致。 */
+ * 具体受体与具体一轮对接)。drugName/diseaseName 与 lastSavedSig 不清,
+ * 与壳层 reset 行为保持一致。 */
 defineExpose({
   clear(): void {
     conclusion.value = ''

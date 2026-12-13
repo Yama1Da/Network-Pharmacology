@@ -1,26 +1,26 @@
-"""疾病模块回测(方案 §4.3;基准包第三件,清单 §1.8,队友实现)。
+"""疾病模块回测。
 
 协议(定死,可复现):DisGeNET curated 关联按证据分分层(高分池=留一法对象,
 低分池=泛化检验);每轮从 T_D 随机隐藏 20% 已知疾病基因 → 三方法+共识各自
 新增 K 个基因 → Recall@K(新增列表中被隐藏基因占全部隐藏基因的比例),
 重复 100 次取均值±标准差;
 分层报告(高分/低分)。预期结论:共识的 Recall@K 优于任何单方法——若不
-成立,模块 C 降级为"多算法对照展示"(方案 §8 风险表),本表即裁决依据。
+成立,模块 C 降级为"多算法对照展示",本表即裁决依据。
 
-陷阱钉死(清单 §1.8,实现处再各钉一次):
+陷阱钉死(实现处再各钉一次):
   1) 隐藏池基因绝不能出现在种子集——assert_no_leak 显式断言(防泄漏
      最后一道闸;tests 用违规输入验证闸会响)
   2) 100 次重复的隐藏抽样用 np.random.SeedSequence.spawn 派生独立流——
      全部同种子会产生完全相同的隐藏集(样本量虚而不实)
   3) Recall@K 的 K = 每轮各方法**新增**的基因数,三方法与共识列表等长
-     (下方协议内注释钉死;2026-12-13 由"模块总规模 N"修订为"新增数 K",
-     台账 B14——旧语义下种子数 ≥ N 即零扩张、召回恒 0)
-  4) DisGeNET 拉取走一期既有缓存与限流(fetch_disease_targets_disgenet,
+     (下方协议内注释钉死;K 不是模块总规模 N——按总规模 N 扩张时,
+     种子数 ≥ N 即零扩张、召回恒 0)
+  4) DisGeNET 拉取走既有缓存与限流(fetch_disease_targets_disgenet,
      不绕开 http_client)
 
-分层口径(负责人复核点):方案未给数值阈值,默认按正分数中位数切分
-(高分池 = ≥中位数);分数缺失/≤0 的基因不入池(宁缺毋滥);阈值可显式
-传参,敏感性另跑。审计清单(audit)即切分清单,整体进参数快照(§5.1)。
+分层口径(负责人复核点):默认按正分数中位数切分(高分池 = ≥中位数);
+分数缺失/≤0 的基因不入池(宁缺毋滥);阈值可显式传参,敏感性另跑。
+audit 字段即切分清单,整体进参数快照。
 """
 
 import argparse
@@ -41,7 +41,7 @@ def assert_no_leak(hidden: set, seeds, repeat_no: int) -> None:
     独立成函数以便测试直接验证闸会响(违规输入 → AssertionError)。"""
     assert hidden.isdisjoint(set(seeds)), (
         f"第 {repeat_no} 轮泄漏:隐藏池与种子集相交 "
-        f"{sorted(hidden & set(seeds))[:5]}(方案 §4.3 防泄漏,禁止绕过)")
+        f"{sorted(hidden & set(seeds))[:5]}(防泄漏,禁止绕过)")
 
 
 def _split_hidden(pool: list[str], rng, hide_frac: float) -> set:
@@ -86,19 +86,16 @@ def leave_one_out_protocol(ctx, assoc: pd.DataFrame, t_d, *,
                            n_repeats: int = 100, hide_frac: float = 0.2,
                            k_add: int = 100, base_seed: int = 0,
                            score_threshold=None) -> dict:
-    """留一法协议(§4.3,纯函数,ctx 注入)。返回:
+    """留一法协议(纯函数,ctx 注入)。返回:
       table: method × stratum(overall/high/low)的 Recall@K 均值±标准差;
-      consensus_wins: 共识 overall ≥ 每个单方法 overall(§4.3 预期,裁决列);
-      audit: 每轮隐藏清单与各方法实际新增数(切分清单,进参数快照 §5.1)。
-    K 语义(2026-12-13,负责人选 (c);陷阱#3 修订):k_add = 每轮各方法**新增**
-    的基因数,Recall@K 的 K 即此值;三方法与共识都恰好取 k_add 个新增基因
-    (共识 = Borda 排名里前 k_add 个**新增**基因),四者口径完全可比。扩张器内部的 N 是模块
-    总规模,本协议按轮换算:N = 轮内落在 LCC 的种子数 + k_add。
-    此前协议把模块总规模 N(默认 100)直接当扩张规模:种子数 ≥ N 时三方法零
-    扩张、召回恒 0 而 consensus_wins 空真(肝癌 1451 个靶点实跑暴露,台账
-    B14)。共识成员口径未变:Borda 排名(种子在前)去掉种子后的前 k_add 个,
-    与旧实现在 N = 种子数 + k_add 时取前 N 行的结果相同——按此跑出的肝癌
-    基线数字可沿用。"""
+      consensus_wins: 共识 overall ≥ 每个单方法 overall(预期,裁决列);
+      audit: 每轮隐藏清单与各方法实际新增数(切分清单,进参数快照)。
+    K 语义(陷阱#3):k_add = 每轮各方法**新增**的基因数,Recall@K 的 K 即此值;
+    三方法与共识都恰好取 k_add 个新增基因(共识 = Borda 排名里前 k_add 个**新增**
+    基因),四者口径完全可比。扩张器内部的 N 是模块总规模,本协议按轮换算:
+    N = 轮内落在 LCC 的种子数 + k_add——若把模块总规模 N 直接当扩张规模,
+    种子数 ≥ N 时三方法零扩张、召回恒 0 而 consensus_wins 空真。
+    共识成员口径:Borda 排名(种子在前)去掉种子后的前 k_add 个。"""
     from WY.core import disease_modules as dmo
 
     k_add = int(k_add)
@@ -144,7 +141,7 @@ def leave_one_out_protocol(ctx, assoc: pd.DataFrame, t_d, *,
             {m: dmo._method_ranks(modules[m], joins[m]) for m in modules})
         # 同一个 K(陷阱#3):共识取 Borda 排名中前 k_add 个**新增**基因,与单
         # 方法列表等长。排名表里种子在前(三方法给种子的秩完全相同),必须先
-        # 排除种子——直接取前 k_add 行取到的是种子,召回恒 0(2026-12-13 测试抓到)
+        # 排除种子——直接取前 k_add 行取到的是种子,召回恒 0
         joined = set().union(*(set(j) for j in joins.values()))
         modules["consensus"] = [g for g in ranking["gene"] if g in joined][:k_add]
         hidden_set = set(hidden)
@@ -186,7 +183,7 @@ def leave_one_out_protocol(ctx, assoc: pd.DataFrame, t_d, *,
                                for v in singles.values()))
                       if "consensus" in overall and singles else None)
     logger_note = (None if consensus_wins is None or consensus_wins
-                   else "共识 Recall@N 未优于单方法——按方案 §4.3 回 §8 风险预案,"
+                   else "共识 Recall@N 未优于单方法——按既定风险预案,"
                         "模块 C 降级为多算法对照展示")
     return {"schema": BENCHMARK_SCHEMA,
             "k_add": int(k_add), "n_module": int(n_target),
@@ -199,23 +196,23 @@ def leave_one_out_protocol(ctx, assoc: pd.DataFrame, t_d, *,
             "expectation_note": logger_note, "audit": audit}
 
 
-# ---- 数据适配(一期既有缓存与限流,陷阱#4) ----
+# ---- 数据适配(既有缓存与限流,陷阱#4) ----
 
 def load_associations(disease_name: str) -> pd.DataFrame:
-    """DisGeNET curated 关联:直连一期 fetch(缓存 + 429 退避限流),
+    """DisGeNET curated 关联:直连生产 fetch(缓存 + 429 退避限流),
     不绕开 http_client(陷阱#4)。"""
     from WY.core.disgenet import fetch_disease_targets_disgenet
 
     df = fetch_disease_targets_disgenet(disease_name)
     if df is None or df.empty:
         raise RuntimeError(f"DisGeNET 无关联数据: {disease_name}"
-                           "(检查 DisGeNET_API_KEY 或先在一期抓取缓存)")
+                           "(检查 DisGeNET_API_KEY 或先抓取疾病靶点缓存)")
     return df
 
 
 def load_t_d(disease_name: str) -> list[str]:
-    """T_D = 一期疾病靶点集(四源整合产物,merged 缓存)。缺失响亮报错——
-    回测不得拿 DisGeNET 单源顶替 T_D(四源整合是一期语义)。"""
+    """T_D = 疾病靶点集(四源整合产物,merged 缓存)。缺失响亮报错——
+    回测不得拿 DisGeNET 单源顶替 T_D(四源整合是生产语义)。"""
     from WY import config
     from WY.core.caching import open_named_csv_cache
 
@@ -223,8 +220,8 @@ def load_t_d(disease_name: str) -> list[str]:
         config.MERGED_CACHE_DIR, config.MERGED_DISEASE_PREFIX, disease_name,
         label=f"merged disease targets '{disease_name}'")
     if cached is None or cached.empty:
-        raise RuntimeError(f"一期疾病靶点集(merged)缺失: {disease_name}"
-                           "——先在一期分析中抓取该疾病")
+        raise RuntimeError(f"疾病靶点集(merged)缺失: {disease_name}"
+                           "——先在分析中抓取该疾病")
     col = "approvedSymbol" if "approvedSymbol" in cached.columns else cached.columns[0]
     return sorted({str(g).strip().upper() for g in cached[col].dropna()})
 
@@ -232,7 +229,7 @@ def load_t_d(disease_name: str) -> list[str]:
 def run_benchmark(disease_name: str, *, species: str = "Human",
                   n_repeats: int = 100, hide_frac: float = 0.2, k_add: int = 100,
                   base_seed: int = 0, score_threshold=None) -> dict:
-    """基准入口:取数(一期缓存)→ LCC ctx → 协议 → 结果(附疾病名)。"""
+    """基准入口:取数(merged 缓存)→ LCC ctx → 协议 → 结果(附疾病名)。"""
     from WY.core.network_algorithms import _lcc_context
 
     assoc = load_associations(disease_name)
@@ -248,7 +245,7 @@ def run_benchmark(disease_name: str, *, species: str = "Human",
 
 def save_results(res: dict, out_dir: str) -> dict:
     """结果落盘:summary.json(参数快照口径)+ recall_table.csv + split_audit.csv
-    (切分清单,§5.1)。返回实际路径 dict。"""
+    (切分清单)。返回实际路径 dict。"""
     from WY.core.caching import save_csv_cache, save_json_file
 
     os.makedirs(out_dir, exist_ok=True)
@@ -268,8 +265,9 @@ def save_results(res: dict, out_dir: str) -> dict:
 
 def main(argv=None) -> int:
     """CLI 入口(benchmark 脚本,与 lit_pcba 同风格;退出码约定:全成 0/任一败 1)。"""
-    ap = argparse.ArgumentParser(description="疾病模块留一法回测(方案 §4.3)")
-    ap.add_argument("--disease", required=True, help="疾病名(英文,一期命名)")
+    ap = argparse.ArgumentParser(description="疾病模块留一法回测")
+    ap.add_argument("--disease", required=True,
+                    help="疾病名(英文,需与既有缓存命名一致)")
     ap.add_argument("--repeats", type=int, default=100)
     ap.add_argument("--hide-frac", type=float, default=0.2)
     ap.add_argument("--add", type=int, default=100,

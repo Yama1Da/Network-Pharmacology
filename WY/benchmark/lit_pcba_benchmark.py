@@ -36,7 +36,7 @@ def auc_mw(labels: np.ndarray, values: np.ndarray) -> float:
 
 
 def auc_best_first(labels: np.ndarray, vina_scores: np.ndarray) -> tuple[float, float]:
-    """用文档 §6 的 Excel 口径重算 AUC:按 vina 分数升序(越负越好)排名,秩 1 = 最好。
+    """Excel 口径重算 AUC:按 vina 分数升序(越负越好)排名,秩 1 = 最好。
     返回 (AUC, 活性分子秩和 R)。与 auc_mw 互为独立实现,自检时互验。"""
     labels = np.asarray(labels, dtype=int)
     scores = np.asarray(vina_scores, dtype=float)
@@ -197,7 +197,7 @@ def run_target(target: str, args) -> dict:
         if len(templates) > 1:
             raise SystemExit(
                 f"{target} 有 {len(templates)} 个候选受体模板:{', '.join(templates)}。\n"
-                "对表前请先按所对论文选定模板(指南 §5.3 第②条),用 --pdb <PDB号> 指定。")
+                "对表前请先按所对论文选定模板,用 --pdb <PDB号> 指定。")
         pdb_id = templates[0]
     if pdb_id not in templates:
         raise SystemExit(f"模板 {pdb_id} 不在 {target_dir} 中。候选:{', '.join(templates)}")
@@ -238,7 +238,7 @@ def run_target(target: str, args) -> dict:
         for row in csv.DictReader(data, fieldnames=["cid", "label", "score", "seconds", "status"]):
             done[row["cid"]] = row
         print(f"[续跑] {scores_csv} 已有 {len(done)} 条结果,跳过这些分子")
-    # 断点续跑时重试此前非 ok 的行(vina 超时/被 Ctrl+C 杀死等瞬态失败;
+    # 断点续跑时重试上次运行中非 ok 的行(vina 超时/被 Ctrl+C 杀死等瞬态失败;
     # RDKit 坏 SMILES 会再失败一次,每次开销不足一秒)
     pending = [x for x in ligands
                if x["cid"] not in done or done[x["cid"]]["status"] != "ok"]
@@ -426,7 +426,7 @@ def summarize(out_dir: str) -> None:
 
 def selftest() -> None:
     """指标实现对已知答案的小样本断言;纯本地秒回。全部通过打印 SELFTEST PASSED。"""
-    # 手算小例(文档 §6 的 5 分子表):AUC = 5/6
+    # 手算小例(5 分子表):AUC = 5/6
     labels = np.array([1, 0, 1, 0, 0])
     vina = np.array([-8.5, -7.2, -6.9, -5.5, -4.0])
     values = -vina

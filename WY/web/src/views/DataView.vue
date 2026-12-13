@@ -1,9 +1,9 @@
 <script setup lang="ts">
-/** 背景数据库(数据底座,二期随 PK-DB 镜像扩容):背景互作组 + PK-DB 镜像(浓度
- * 可达性数据底座)的状态与一键构建(job)。分析产物目录已拆为独立从属页
- * (#/artifacts),入口在数据网络药理学分析页顶栏(2026-11-17 迁移)。
- * 两面板各自持有独立 notice(2026-11-17 修复:原先共用一个 useNotice,
- * PK 完成提示会在互作组面板里同时冒出来)。 */
+/** 背景数据库(数据底座):背景互作组 + PK-DB 镜像(浓度
+ * 可达性数据底座)的状态与一键构建(job)。分析产物目录是独立从属页
+ * (#/artifacts),入口在数据网络药理学分析页顶栏。
+ * 两面板各自持有独立 notice(共用一个 useNotice 会让 PK 完成提示
+ * 在互作组面板里同时冒出来)。 */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type InteractomeStatus, type PkMirrorStatus } from '../api'
@@ -15,7 +15,7 @@ const itx = ref<InteractomeStatus | null>(null)
 const pk = ref<PkMirrorStatus | null>(null)
 const loaded = ref(false)
 const pkLoaded = ref(false)
-/* 查名冲突台账展开(PK 卡):名 → {winner_sid, claimants},按争议名字典序 */
+/* 查名冲突明细展开(PK 卡):名 → {winner_sid, claimants},按争议名字典序 */
 const ledgerOpen = ref(false)
 const ledgerRows = computed(() =>
   Object.entries(pk.value?.normalization?.conflicts ?? {})
@@ -30,7 +30,7 @@ const job = useJob((result) => {
 })
 
 const pkJob = useJob((result) => {
-  // 纯续传(0 新建)不再喊"完成:0 研究 / 0 源表",改报"已是最新"
+  // 纯续传(0 新建)报"已是最新"而非"完成:0 研究 / 0 源表"
   flashPk(result.studies_built
     ? t('web.data.pk_build_done', { studies: result.studies_built, tsv: result.tsv_files })
     : t('web.data.pk_uptodate', { studies: result.studies_skipped_existing ?? 0 }))
@@ -41,7 +41,7 @@ async function load(): Promise<void> {
   try {
     itx.value = await api.interactome()
     loaded.value = true
-    // 在途构建透出(2026-11 A 组):重进页面自动接上进度条,不再靠再点一次按钮
+    // 在途构建透出:重进页面自动接上进度条
     if (itx.value.building && itx.value.job_id && !job.running.value) {
       void job.resume(itx.value.job_id, { doneText: t('web.data.build_done') })
     }
@@ -154,7 +154,7 @@ onMounted(() => {
       </button>
     </div>
 
-    <!-- 查名冲突台账展开(仅 PK 卡;日志页只有 warning 行,明细在这里) -->
+    <!-- 查名冲突明细展开(仅 PK 卡;日志页只有 warning 行,明细在这里) -->
     <div v-if="pkLoaded && (pk?.normalization?.conflict_keys ?? 0) > 0" class="controls">
       <button class="bar-btn" :disabled="pkJob.running.value" @click="ledgerOpen = !ledgerOpen">
         {{ ledgerOpen ? t('web.data.pk_ledger_hide')

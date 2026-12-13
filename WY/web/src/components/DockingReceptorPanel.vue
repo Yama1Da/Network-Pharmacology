@@ -1,9 +1,9 @@
 <script setup lang="ts">
-/** Step 3 受体(Phase 4 D3 自 DockingView 拆出):基因下拉 + 双入路( RCSB 检索
+/** Step 3 受体:基因下拉 + 双入路( RCSB 检索
  * 制备 / 自带结构上传),候选表、制备 job 与上传体检报告随组件。receptor 由
  * 壳层持有经 v-model 双向——壳层 canRun、Step 3 完成徽标与对接盒面板都要读。
- * 原本四处内联的 resetSteps4to6() 改为 emit('reset-downstream') 交壳层编排
- * (清 Step 4-6 的状态如今分属对接盒/归档面板组件)。expose:clear() 供壳层
+ * Step 4-6 的清场经 emit('reset-downstream') 交壳层编排
+ * (状态分属对接盒/归档面板组件)。expose:clear() 供壳层
  * resetDownstream 编排;busy 供壳层聚合 busyLock;gene 供壳层喂归档面板
  * (结论占位与 3D 图注要用)。 */
 import { computed, ref } from 'vue'
@@ -78,7 +78,7 @@ function onFilePicked(e: Event): void {
 async function uploadReceptor(): Promise<void> {
   if (!gene.value || !pickedFile.value) return
   const sid = await props.ensureSession()
-  // 代际守卫(P0-B):基因切换或切回 RCSB 分支都视为上下文失效
+  // 代际守卫:基因切换或切回 RCSB 分支都视为上下文失效
   const g0 = gene.value
   await recJob.run(api.dockingReceptorUpload(sid, gene.value, pickedFile.value),
     { doneText: t('web.docking.upload_ready'),
@@ -108,7 +108,7 @@ function flagBlocked(flag: string): boolean {
 async function prepareReceptor(): Promise<void> {
   if (!pdbSel.value || flagBlocked(selFlag.value)) return
   const sid = await props.ensureSession()
-  // 代际守卫(P0-B):发起时捕获基因快照,期间切换则受体结果作废,
+  // 代际守卫:发起时捕获基因快照,期间切换则受体结果作废,
   // 不落 Step 3 展示(服务端另有写前核对兜底)
   const g0 = gene.value
   await recJob.run(api.dockingReceptorPrepare(sid, { gene: gene.value, pdb_id: pdbSel.value }),
@@ -119,7 +119,7 @@ async function prepareReceptor(): Promise<void> {
 const selFlag = computed(() => candRows.value.find((r) => r.pdb_id === pdbSel.value)?.flag ?? '')
 
 /* 壳层编排位:换数据源后清空本步全部状态(receptor 由壳层经 v-model 直清)。
- * recSource 不清——与原 DockingView 的 resetDownstream 保持一致。 */
+ * recSource 不清——与壳层 resetDownstream 保持一致。 */
 defineExpose({
   clear(): void {
     candRows.value = []
@@ -129,7 +129,7 @@ defineExpose({
     pickedFile.value = null
     uploadReport.value = null
   },
-  /** 壳层 busyLock 聚合位:制备/上传在途时锁住来源切换入口(P0-B) */
+  /** 壳层 busyLock 聚合位:制备/上传在途时锁住来源切换入口 */
   get busy(): boolean { return recJob.running.value },
   /** 壳层桥接位:归档面板的结论占位与 3D 图注需要当前基因 */
   get gene(): string { return gene.value }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 药物/疾病靶点来源管理(阶段 2):清单 + 来源筛选 + 单文件/批量更新(job)+ 打包/删除。
+/** 药物/疾病靶点来源管理:清单 + 来源筛选 + 单文件/批量更新(job)+ 打包/删除。
  * 数据源规格唯一定义在 core.sources;更新编排经 /api/sources/{kind}/refresh 以 job 轮询。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -66,7 +66,7 @@ const filtered = computed<CollectionItem[]>(() => {
 })
 
 /* 分页:必须在 filtered 声明之后调用——usePager 内部 watch(nPages) 首轮求值
- * getter,前置引用会撞 TDZ(2026-11-17 修复来源页空渲染)。 */
+ * getter,前置引用会撞 TDZ,导致页面空渲染。 */
 const { page, paged, nPages, goto } = usePager<CollectionItem>(() => filtered.value)
 
 /* ---------------- 更新(长任务,job 轮询) ---------------- */
@@ -129,7 +129,7 @@ function deleteSelected(): void {
 /* ---------------- 生命周期 ---------------- */
 
 async function load(): Promise<void> {
-  // 失败在内部吸收并置 loadFail(2026-11 审计 M8):首载/15s 定时刷新都是裸
+  // 失败在内部吸收并置 loadFail:首载/15s 定时刷新都是裸
   // void load(),异常无人接;首载失败时页面停在无提示的空白。
   try {
     const listing = await api.collection(collectionKind.value)

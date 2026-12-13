@@ -5,7 +5,7 @@ import type { SettingsSnapshot } from './settings'
 
 type TransferScope = 'ppi' | 'synergy' | 'star' | 'geo' | 'ui_settings' | 'query_history'
 
-/** 导入预览的单条目(kind 为目录类范围时含文件数/体积/冲突标记;'analysis' 为旧版包遗留 kind)。 */
+/** 导入预览的单条目(kind 为目录类范围时含文件数/体积/冲突标记;'analysis' 为旧导出包的遗留 kind)。 */
 export interface TransferItemReport {
   kind: Exclude<TransferScope, 'ui_settings'> | 'analysis'
   name: string
@@ -21,7 +21,7 @@ export interface TransferImportReport {
   manifest: { app_version: string; created_at: string; schema: Record<string, unknown> }
   items: TransferItemReport[]
   ui_settings: { present: boolean; keys?: number; conflict?: boolean }
-  /** 查询历史台账(单文件范围):导入为合并语义,见 api/transfer.py _apply_query_history */
+  /** 查询历史(单文件范围):导入为合并语义,见 api/transfer.py _apply_query_history */
   query_history: { present: boolean; keys?: number; conflict?: boolean }
   warnings: string[]
 }

@@ -1,22 +1,22 @@
-"""PK-DB 镜像层:把 pk-db.com 的开放药代动力学数据批量搬到本地(二期方案 §3.1 第 1 层)。
+"""PK-DB 镜像层:把 pk-db.com 的开放药代动力学数据批量搬到本地(第 1 层)。
 
 分层纪律(架构红线):本模块只搬运——TSV 原文逐字保存,不换算单位、不过滤剂量、
 不做任何清洗;清洗/换算在归一化层(core/reachability.py,PK_NORM_VERSION 控制)。
 分层后改清洗规则只需重跑归一化,不重新联网。
 
-数据路径(2026-11-17 探针定案,"数字化源表直下"路线):
+数据路径("数字化源表直下"路线):
   1. GET {PKDB_API_BASE}/pkdata/studies/?page=N   研究清单(803 个:sid/substances/pmid)
   2. GET {PKDB_API_BASE}/pkdata/studies/<sid>/    研究摘要
   3. GET {PKDB_API_BASE}/_studies/<sid>/          全量嵌套(files = 数字化源表 URL 清单)
   4. GET files 清单里的绝对 URL                    下载 .tsv(跳过 .png/.pdf/.xlsx 并记账;
-                                                   URL 含 media 域,无需拼接 base——PKDB_MEDIA_BASE 已删)
-探针记录:outputs 结构化端点是黑盒(列表空参 count=0、详情 404、多种过滤参数
+                                                   URL 含 media 域,无需拼接 base)
+outputs 结构化端点是黑盒(列表空参 count=0、详情 404、多种过滤参数
   名均失败),源表直下为实测可行路径——不要再去尝试 outputs 列表端点。
   源表即药代参数本体:`Tab*.tsv` 含 measurement_type=cmax/auc_end/clearance 行,
   且带 intervention 列回链给药方案表(剂型/途径/剂量),供归一化层做"治疗剂量
   过滤"与暴露-活性配对。
 
-可靠性三件套(2026-11-17 定案,当日实跑 3 个失败全定性后加):
+可靠性三件套:
   ① 并发搬运——下载是纯 I/O 等待,线程池重叠回包等待提速 2.5–3 倍;http_client
     的 0.2s 礼貌间隔有全局锁,请求发起节奏与串行完全一致(加 worker 不加压);
   ② Range 断点续传兜底——上游对个别较大源表做"确定性"chunked 截断(实测
@@ -86,7 +86,7 @@ def _get_json(url: str, label: str) -> tuple[dict | None, int | None]:
         timeout=config.API_TIMEOUT, label=label, throttle_key="pkdb",
         use_cache=True, retry_delay=config.PKDB_RETRY_DELAY,
         no_retry_status=(404,),
-        cache_ttl_hours=24,   # PK-DB 缓存 1 天(2026-11-17 定稿):补试近零成本,>1 天的"更新"能拿到策展修订
+        cache_ttl_hours=24,   # PK-DB 缓存 1 天:补试近零成本,>1 天的"更新"能拿到策展修订
     )
     if resp is None:
         return None, None
@@ -96,18 +96,18 @@ def _get_json(url: str, label: str) -> tuple[dict | None, int | None]:
 
 
 def _stream_with_resume(url: str, label: str, max_parts: int = 30) -> str | None:
-    """流式下载 + Range 断点续传兜底(2026-11-17 定案):上游对个别较大源表做
+    """流式下载 + Range 断点续传兜底:上游对个别较大源表做
     确定性 chunked 截断(实测 .Lenuzza2016_Fig1.tsv 恒断于 65269 字节),全量
     GET 永远不完整、逐次重试只会死在同一位置;实测服务器支持 Range(206),
     从断点续传拼接即可拿全。返回 UTF-8 全文;超轮限/非 200|206 → None。
     只在上游缓存路径重试耗尽后才走这里(正常文件不受影响),故不走 sqlite
     HTTP 缓存——残缺响应不能进缓存,整文件本地持久化在 <sid>.json 里。
 
-    两个实现细节(2026-11-17 实跑教训,首版续传空手而归的根因):
+    两个实现细节(续传拿不全的两大根因):
     - 强制 Accept-Encoding: identity——requests 默认发 gzip,服务端若压缩,
       Range 偏移是对压缩流的,而 iter_content 给的是解码后字节,拼接必错位;
     - 自适应缩块——urllib3 的 iter_content 不足一块的断前尾部随 IncompleteRead
-      一起丢弃(截断点 65269 < 64KB 首块 ⇒ 首版每轮零进展、20 轮空转),
+      一起丢弃(截断点小于 64KB 首块时每轮零进展、持续空转),
       零进展轮把块 16384→…→1 收缩,块小于"到截断点的余量"后断前字节即可全部入袋。"""
     import requests
 
@@ -288,7 +288,7 @@ def build_mirror(force: bool = False, progress=None,
                  max_studies: int | None = None) -> dict:
     """全量镜像:研究清单 → 并发搬运(线程池,礼貌间隔不变) → 落盘。
 
-    并发(2026-11-17 定案):下载是纯 I/O 等待,worker 只重叠回包等待;0.2s
+    并发:下载是纯 I/O 等待,worker 只重叠回包等待;0.2s
     礼貌间隔有全局锁,请求发起节奏与串行完全一致,对 PK-DB 不加压。主循环与
     失败补试共用 _run_batch,记账同锁。
     断点续传:已存在的 <sid>.json 在 force=False 时跳过(顺序先筛掉,不进池);
@@ -306,8 +306,8 @@ def build_mirror(force: bool = False, progress=None,
     total = len(sids)
 
     lock = threading.Lock()
-    # 计数续传累计(2026-11-17 修复):tsv/skipped 原本只计本次新建,断点续传
-    # 一跑(全部命中已存文件)就把上一轮累计覆盖清零,状态页出现"645 研究 ·
+    # 计数续传累计:断点续传一跑(全部命中已存文件,本次不新建)时 tsv/skipped
+    # 若只按本次新建计数,就会把上一轮累计覆盖清零,状态页出现"645 研究 ·
     # 0 源表"。force 全量重建从零起算;续传时接上上一轮 meta 的累计值。
     # 上一轮 meta 缺失(首次构建被中断)时从 0 起算——完成一轮后恢复精确。
     prev_tsv = prev_skipped = 0
@@ -364,7 +364,7 @@ def build_mirror(force: bool = False, progress=None,
                     done_local += 1
                 if progress:
                     # 主批按全局完成数/总数(含续传跳过);补试批按本批进度——
-                    # 此时全局 done 已 ≥ total,再当分母会显示"804/803"(2026-11-17 审查)
+                    # 此时全局 done 已 ≥ total,再当分母会显示"804/803"
                     shown = (f"{d}/{total}" if frac is None
                              else f"{done_local}/{len(batch)}")
                     p_frac = (min(d / max(total, 1) * 0.95, 0.95)
@@ -420,9 +420,9 @@ def build_mirror(force: bool = False, progress=None,
         substance_map_ok = False
         failures.append({"sid": "_substance_map", "error": f"{type(exc).__name__}: {exc}"})
         logger.exception("PK-DB 物质映射拉取失败")
-    # 在物质映射记账之后取值(2026-11-17 审查修正:此前提前取值,映射失败会
-    # 漏计——failures 清单含 _substance_map 但 studies_failed 不增,前端据此
-    # 不出失败警告与重试入口,静默半失败)
+    # 必须在物质映射记账之后取值:若提前取值,映射失败会漏计——failures
+    # 清单含 _substance_map 但 studies_failed 不增,前端据此
+    # 不出失败警告与重试入口,静默半失败
     failed = len(failures)
     meta = {
         "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -448,7 +448,7 @@ def build_mirror(force: bool = False, progress=None,
         done_text = t("pk.prog.done_summary", built=stats["built"],
                       skipped=stats["skipped_existing"])
         if failed:
-            # 收尾警告(2026-11-17):补试双轮仍失败的计数要明确提示用户(404 缺失不计)
+            # 收尾警告:补试双轮仍失败的计数要明确提示用户(404 缺失不计)
             done_text += t("pk.prog.done_failures", n=failed)
         if missing:
             done_text += t("pk.prog.done_missing", n=len(missing))
@@ -459,9 +459,9 @@ def build_mirror(force: bool = False, progress=None,
 def mirror_status() -> dict:
     """数据管理页"PK-DB 镜像"卡片的状态查询:built/研究数/建库时间/是否过 TTL。
     只扫描目录与读 _meta.json,不联网。
-    研究数 = 目录内全部研究文件,排除 _NON_STUDY_FILES(2026-12-13 修复,台账 B4:
-    此前只数 PKDB* 前缀,漏掉数字 sid 与作者年份 sid 的研究——本机镜像报 645、
-    实为 802;归一化层早已全量纳入,故只错显示、不缺数据)。"""
+    研究数 = 目录内全部研究文件,排除 _NON_STUDY_FILES——不可按 PKDB* 前缀
+    猜:sid 命名不统一(见 _NON_STUDY_FILES 注释),按前缀会漏数(仅显示口径,
+    归一化层全量纳入,不影响数据)。"""
     raw_dir = _raw_dir()
     ttl = int(config.PK_MIRROR_TTL_DAYS)
     if not os.path.isdir(raw_dir):

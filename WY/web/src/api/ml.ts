@@ -1,4 +1,4 @@
-/** GEO 表达谱 + ML 共识筛选(阶段 3c):类型与端点方法,字段与 core 一一对应。 */
+/** GEO 表达谱 + ML 共识筛选:类型与端点方法,字段与 core 一一对应。 */
 
 import { json, post } from './http'
 import type { InFlightJob, Row } from './types'

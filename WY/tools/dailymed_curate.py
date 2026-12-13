@@ -1,32 +1,31 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""DailyMed 说明书机制靶点精选工具（二期 1.10；独立单文件）。
+"""DailyMed 说明书机制靶点精选工具（独立单文件）。
 
 三段式流水线：
     prefill   三级预填（OT MOA → FDA 药理类别 → DailyMed MoA 原文），生成审查队列
     review    终端逐条审查（y 确认 / t 待定 / x 否决），每键立即写盘、可断点续传
     validate  CSV 校验（列/枚举/日期/来源 section/基因符号），可离线降级
 
-独立工具约束（清单 §1.10）：单文件、只依赖标准库 + requests，**import 区不出现
+独立工具约束：单文件、只依赖标准库 + requests，**import 区不出现
 WY**——内部使用与对外分享是同一份代码。缓存/限速自带，不依赖平台 http_client。
 
 数据来源与许可：
   - Open Targets Platform GraphQL（CC BY 4.0，无需 key）：药物 MOA 及靶点基因符号；
   - openFDA drug/label（公开域，无需 key，限速 240 次/分、1000 次/天）：
-    FDA SPL 派生的药理类别（EPC / MoA / CS 三类原文）。2026-11-29 端点勘误：
-    EPC/MoA/CS 在 label.json 的 openfda 段——原 ndc.json 端点无该字段
-    （实测键集合仅 manufacturer/rxcui/spl_set_id/unii/upc 等），且部分药
+    FDA SPL 派生的药理类别（EPC / MoA / CS 三类原文）。注意：EPC/MoA/CS
+    在 label.json 的 openfda 段（ndc.json 端点无该字段），且部分药
     （如 aliskiren）的 label 全部无 pharm_class——查询带 _exists_ 过滤后
     仍空即为真实答案，类别列如实留空；
   - DailyMed SPL（公有领域）：说明书 XML 的 12.1 Mechanism of Action
     （LOINC 43679-0）原文。
-  ATC 已按 2026-11-18 定案砍掉：openFDA 与 SPL XML 均无该字段，WHO 亦不开放
-  再分发；类别佐证用 EPC/MoA/CS 已足够（详见清单 §1.10）。
+  ATC 类别不采集：openFDA 与 SPL XML 均无该字段，WHO 亦不开放
+  再分发；类别佐证用 EPC/MoA/CS 已足够。
 
-离线语义（2026-11-18 定案）：有缓存用缓存；无缓存则**警告并跳过该药/该校验**，
+离线语义：有缓存用缓存；无缓存则**警告并跳过该药/该校验**，
 不静默失败、也不擅自联网重试到卡死。
 
-循环性说明（清单 §1.10 陷阱 6）：OT MOA 与 R 值计算输入（ChEMBL 活性 + PK 暴露）
+循环性说明：OT MOA 与 R 值计算输入（ChEMBL 活性 + PK 暴露）
 无交集，预填候选不构成循环论证；真值仍以人工核对说明书原文为准。
 """
 
@@ -67,8 +66,8 @@ RETRIES = 3
 TIMEOUT = 30
 
 CSV_HEADER_COMMENT = (
-    "# dailymed_primary_targets.csv —— FDA 说明书机制靶点人工精选（二期 1.10）\n"
-    "# 版本 1 | 2026-11-18 | 列定义与填表规则见 WY/resources/README.md\n"
+    "# dailymed_primary_targets.csv —— FDA 说明书机制靶点人工精选\n"
+    "# 版本 1 | 列定义与填表规则见 WY/resources/README.md\n"
     "# 许可：DailyMed 公有领域 / Open Targets CC BY 4.0 / openFDA 公开域\n"
 )
 

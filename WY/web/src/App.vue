@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 应用骨架:顶栏导航 / 入场幕布 / 呼吸细环 / 页脚(家族设计语言,样式见 styles/screen.css)
- * + hash 路由(未知 hash 走兜底页,不再空白)。 */
+ * + hash 路由(未知 hash 走兜底页,避免白屏)。 */
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from './api'
@@ -23,9 +23,9 @@ import TaskCenter from './components/TaskCenter.vue'
 
 const { t, locale } = useI18n()
 
-/* 下拉导航:分组名/条目名复用旧版 popover 词典(app.*),分组方式与 Streamlit 版一致。
+/* 下拉导航:分组名/条目名走 web.nav.* 词典。
  * 收藏 / ML 结果 / 分析产物目录为从属页,入口在各自宿主页顶部(Docking/Ml/Analysis);
- * 背景数据库(原"数据管理")是来源数据,入信息来源管理组(2026-11-17 迁移)。 */
+ * 背景数据库是来源数据,入信息来源管理组。 */
 interface NavItem { route: string; label: string }
 interface NavGroup { key: string; label: string; items: NavItem[] }
 

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-/** GEO 表达谱 + ML 共识筛选(阶段 3c,Expression_ML_Screening 的 TS 迁移)。
- * 忠实迁移原页面四区布局:① 输入(GEO 检索/直填/本地矩阵) ② 配置(分组正则/排序表/参数)
+/** GEO 表达谱 + ML 共识筛选。
+ * 四区布局:① 输入(GEO 检索/直填/本地矩阵) ② 配置(分组正则/排序表/参数)
  * ③ 运行(七阶段 job) ④ 结果(指标/ROC/共识/漏斗/shortlist + 近 3 次摘要)。
- * 末段并入 ML_Results_Information(结果管理):run 清单/搜索/删除/ZIP/keep-N 清理。
+ * run 管理(清单/搜索/删除/ZIP/keep-N 清理)在独立的结果管理页(MlResultsView)。
  * 全链编排唯一定义在 core.ml_pipeline.run_screen_chain(CLI/页面/API 共用)。 */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -75,8 +75,8 @@ const searchStale = computed(() =>
 const casePat = ref('')
 const ctrlPat = ref('')
 const overviewJob = useJob((result) => {
-  // 徽章不作废(2026-11-28 定稿):总览只读数据集,归档推断在 TTL 内仍可信,
-  // 跑一次总览就作废过于激进;作废时机移至 runJob onDone(真正落盘数据集)
+  // 徽章不作废:总览只读数据集,归档推断在 TTL 内仍可信,
+  // 跑一次总览就作废过于激进;作废时机在 runJob onDone(真正落盘数据集)
   overview.value = result as unknown as MlOverviewResult
   flash(t('web.ml.overview_done_flash'))
 })
@@ -95,7 +95,7 @@ function applyCaseCtrl(caseRe: string, ctrlRe: string): void {
 async function loadOverview(): Promise<void> {
   const g = gse.value.trim().toUpperCase()
   if (!g) { flash(t('web.ml.need_gse')); return }
-  // 代际守卫(P0-F):发起时捕获 GSE 快照,期间切换则总览作废(否则旧数据集的
+  // 代际守卫:发起时捕获 GSE 快照,期间切换则总览作废(否则旧数据集的
   // group_picker 回填 ② 区,gpApply/ctsApply 会把旧分组正则填进新 GSE 的 run)
   await overviewJob.run(api.mlOverview(g), {
     doneText: t('web.ml.overview_done_text'),
@@ -325,7 +325,7 @@ onMounted(() => {
         <span class="hint-line">{{ t('web.ml.pick_row_hint') }}</span>
       </div>
 
-      <!-- 预检展示(徽章豁免时显示占位说明,2026-11-10 QA) -->
+      <!-- 预检展示(徽章豁免时显示占位说明) -->
       <template v-if="tab !== 'local' && gse && (probeBusy || probe || badgeApplied)">
         <p v-if="probeBusy" class="hint-line">{{ t('web.ml.probing') }}</p>
         <p v-else-if="badgeApplied" :class="badgeApplied.status === 'unusable' ? 'stale' : 'hint-line good'">
@@ -370,7 +370,7 @@ onMounted(() => {
         <label class="set-label">{{ t('web.ml.ctrl_pat_label') }}</label>
         <div class="field wide"><input v-model="ctrlPat" :disabled="unusable"
                                        placeholder="healthy" spellcheck="false" /><i class="line"></i></div>
-        <!-- probeBusy 置灰:可用性判定出炉前不启动分钟级下载,免得对不可用数据集白跑(QA 2026-11-09) -->
+        <!-- probeBusy 置灰:可用性判定出炉前不启动分钟级下载,免得对不可用数据集白跑 -->
         <button class="bar-btn" :disabled="!gse || overviewJob.running.value || unusable || probeBusy"
                 @click="loadOverview">
           {{ overviewJob.running.value ? t('web.ml.overview_running') : t('web.ml.overview_btn') }}
@@ -459,7 +459,7 @@ onMounted(() => {
                   @click="rankedSelectAll(false)">{{ t('web.ml.ranked_clear') }}</button>
         </template>
       </div>
-      <!-- 定高滚动列表:候选多时不再折行挤压,一行一项 -->
+      <!-- 定高滚动列表:候选多时避免折行挤压,一行一项 -->
       <div v-if="rankedShown.length" class="ranked-list">
         <label v-for="f in rankedShown" :key="f.label" class="ranked-item">
           <input type="checkbox" :checked="rankedSel.has(f.label)" @change="toggleRanked(f.label)"
@@ -494,7 +494,7 @@ onMounted(() => {
       <p v-else-if="sourceConflict" class="stale">{{ t('web.ml.conflict') }}</p>
       <p v-else-if="localPartial" class="stale">{{ t('web.ml.local_partial') }}</p>
       <!-- probeBusy 置灰是防御性双保险:换 GSE 会清空分组正则,canRun 理论上已为假;
-           显式挡住防止未来动线变化后在可用性判定出炉前启动分钟级 run(QA 2026-11-09) -->
+           显式挡住防止未来动线变化后在可用性判定出炉前启动分钟级 run -->
       <button class="build" :disabled="!canRun || runJob.running.value || overviewJob.running.value || probeBusy"
               @click="run">
         <svg viewBox="0 0 24 14" width="26" height="15">

@@ -1,25 +1,26 @@
-"""分离度协同预测数学核心(二期方案 §2.1;契约 synergy.v1.3,2026-12-13 升版)。
+"""分离度协同预测数学核心(契约 synergy.v1.3)。
 
-分工红线(文件清单 §1.3):本文件只做数学核心——s_AB 分离度、s_AB 度匹配
-零分布、E3 预检、z_A/z_B/z_AB 对一期邻近度检验的编排复用;E1 分层排序、
-E6 联合排序、输出格式化归队友(静默风险点强制本人审查)。
+职责边界:本文件只做数学核心——s_AB 分离度、s_AB 度匹配
+零分布、E3 预检、z_A/z_B/z_AB 对既有邻近度检验的编排复用;E1 分层排序、
+E6 联合排序、输出格式化在外圈(reachability/集成层)实现(静默风险点
+强制审查)。
 
-2026-11-17 定案(与清单文档同步):
-  - z 路线照抄一期度匹配置换(Guney 框架),"解析近似"否决——无可引公式,
-    一期 degree_matched_sample/proximity_zscore 现成且文献同源;
-  - API 走 jobs 提交-轮询(三层置换 z 单对分钟级,同步请求否决);
+设计决策(仍然生效):
+  - z 路线照抄既有度匹配置换(Guney 框架),不用"解析近似"——无可引公式,
+    degree_matched_sample/proximity_zscore 现成且文献同源;
+  - API 走 jobs 提交-轮询(三层置换 z 单对分钟级,同步请求会超时);
   - 不做结果缓存(单对分钟级可接受;距离矩阵函数保持独立,将来加进程内
     memo 是 5 行改动,契约/API 不动);
   - geometry 标签只述 Menche 几何事实(overlap/separated/tie),不做
-    协同/拮抗断言——"协同"声明只出自 DrugComb 基准(队友,§1.8)。
+    协同/拮抗断言——"协同"声明只出自 DrugComb 基准。
 
-复用纪律(陷阱 #4/#7):z_A/z_B/z_AB 一律调一期 proximity_zscore(Guney
+复用纪律:z_A/z_B/z_AB 一律调既有 proximity_zscore(Guney
 度匹配置换,自带经验 p),s_AB 零分布复用 degree_matched_sample,禁止复制
-实现;LCC 上下文/_multi_source_bfs 借用一期同包私有函数(公共门面缺位,
-若一期后续提供再迁移)。
-不可达约定(陷阱 #2):沿用一期——距离一律在背景互作组 LCC 内算,LCC 内
-必然可达;LCC 外靶点不进距离但计入 coverage 报告,交集外不静默丢(陷阱 #8)。
-E3 预检(陷阱 #5):入 LCC 靶点 <5 抛 SynergyPrecheckError 拒绝(不是
+实现;LCC 上下文/_multi_source_bfs 借用同包私有函数(公共门面缺位,
+若后续提供再迁移)。
+不可达约定:距离一律在背景互作组 LCC 内算,LCC 内
+必然可达;LCC 外靶点不进距离但计入 coverage 报告,交集外不静默丢。
+E3 预检:入 LCC 靶点 <5 抛 SynergyPrecheckError 拒绝(不是
 return None);任一侧 <15 → 结果带 power_limited=true。门檻按入 LCC 数
 (网络有效规模),LCC 外靶点算不得距离,按总数放行是答辩雷。
 """
@@ -39,25 +40,22 @@ from WY.core.network_algorithms import (
 
 logger = logging.getLogger(__name__)
 
-# 契约版本锚点:字段变更必须升版本并在清单文档 §1.3 留纪要(冻结纪律 §4)。
-# v1.1(2026-11-18):meta.run 记录页级运行参数(靶点集截断 N/排序规则 id/proximity
-# 置换轮数)——切片在调用方完成(定案 #7),核心不截断只记账;progress 只发 fraction
-# 不带文案(核心无文案纪律),阶段码由 API 层按区间标注。
-# v1.2(2026-11-25,零消费者时刻升版——UI 尚未消费两槽位):E6 挂载落地,
-# reachability 槽位从 null 升为结构化块:两药单药块摘要(reachability.v1 契约,
-# 逐靶点明细外移运行目录 reachability_<药>.csv,方案 B)+ high_confidence
-# (两药均 ≥ 部分可达,§12.1-E6)+ sort_key = |z_sep| × min(w_a,w_b)(E6 定稿
-# 乘积形式;z_sep=None 零分布退化 → sort_key=null + sort_key_note="z_null",
-# 排序末位+标注,不当 0——2026-11-25 负责人拍板)。ranks 槽位保留观察:队友
-# E1 产出可填,二期结束仍无消费方即删(2026-11-25 定)。reachability=null
-# 的两种语义:调用方未传靶点 df(未挂载)或归一化缓存未就绪(mount 时有
-# warning 日志可辨)——两种都不伪造数据。
-# v1.2→v1.3(2026-12-13,负责人定:按冻结纪律升版):顶层增 synergy_bench_version
-# (config.SYNERGY_BENCH_VERSION 供给,初值 1),补齐方案 §5 参数快照三件——另两件
-# 是 inputs.interactome.string_version 与 reachability 单药块的 pk_norm_version。
-# 纯增字段:既有键的名称/类型/语义一字未动;读取侧不校验 schema 串,旧 v1.2
-# 归档照常读回,只是缺这一个键。协同预测无结果缓存,本戳只做存档溯源,不触发
-# 任何失效。纪要见清单 §1.3。
+# 契约版本锚点:字段变更必须升版本(冻结纪律)。当前契约语义:
+# - meta.run 记录页级运行参数(靶点集截断 N/排序规则 id/proximity
+#   置换轮数)——切片在调用方完成,核心不截断只记账;progress 只发 fraction
+#   不带文案(核心无文案纪律),阶段码由 API 层按区间标注。
+# - reachability 槽位为结构化块:两药单药块摘要(reachability.v1 契约,
+#   逐靶点明细外移运行目录 reachability_<药>.csv)+ high_confidence
+#   (两药均 ≥ 部分可达)+ sort_key = |z_sep| × min(w_a,w_b)(乘积形式;
+#   z_sep=None 零分布退化 → sort_key=null + sort_key_note="z_null",
+#   排序末位+标注,不当 0)。reachability=null 的两种语义:调用方未传靶点
+#   df(未挂载)或归一化缓存未就绪(mount 时有 warning 日志可辨)——两种
+#   都不伪造数据。ranks 槽位保留观察:E1 产出可填,长期无消费方即删。
+# - 顶层 synergy_bench_version(config.SYNERGY_BENCH_VERSION 供给)与
+#   inputs.interactome.string_version、reachability 单药块的 pk_norm_version
+#   共同构成参数快照;纯增字段语义:既有键的名称/类型/语义不变,读取侧
+#   不校验 schema 串,旧归档照常读回,只是缺新键。协同预测无结果缓存,
+#   本戳只做存档溯源,不触发任何失效。
 SYNERGY_SCHEMA = "synergy.v1.3"
 
 
@@ -88,7 +86,7 @@ def _mean_pair_within(Mt, idx, xs: list[str]) -> tuple[float, int]:
 
 
 def _mean_pair_across(Mt, idx, xs: list[str], ys: list[str]) -> float:
-    """跨集平均对距离(n_x×n_y 对;同节点跨集出现距离 0 计入,与一期
+    """跨集平均对距离(n_x×n_y 对;同节点跨集出现距离 0 计入,与
     _multi_source_bfs 源点置 0 约定一致——重叠靶点把 s_AB 拉向 overlap 是定义内行为)。"""
     import numpy as np
 
@@ -102,7 +100,7 @@ def _mean_pair_across(Mt, idx, xs: list[str], ys: list[str]) -> float:
 
 def _separation(Mt, idx, a_lcc: list[str], b_lcc: list[str]) -> float:
     """Menche 2015 网络分离度:s_AB = d_AB − (d_AA + d_BB)/2。
-    全项目最危险的一行代码(清单陷阱 #1):<0 = 两药靶点模块重叠(同区作用),
+    全项目最危险的一行代码:<0 = 两药靶点模块重叠(同区作用),
     >0 = 分离(互补作用)。写反符号则全体颠倒且不报错,改动必须有构造小图对照。"""
     d_aa, _ = _mean_pair_within(Mt, idx, a_lcc)
     d_bb, _ = _mean_pair_within(Mt, idx, b_lcc)
@@ -111,7 +109,7 @@ def _separation(Mt, idx, a_lcc: list[str], b_lcc: list[str]) -> float:
 
 
 def _precheck_e3(a_lcc: list[str], b_lcc: list[str]) -> bool:
-    """E3 三档门槛(陷阱 #5):<5 抛业务异常拒绝;5–14 放行并标 power_limited;
+    """E3 三档门槛:<5 抛业务异常拒绝;5–14 放行并标 power_limited;
     >=15 为 normal。返回 power_limited。"""
     for side, genes in (("a", a_lcc), ("b", b_lcc)):
         if len(genes) < 5:
@@ -131,7 +129,7 @@ def _analyze_pair_from_context(
     top_n: int | None = None, sort_rule: str | None = None,
     proximity_n_perm: int | None = None, progress=None,
 ) -> dict:
-    """契约 synergy.v1.3 组装(纯计算,LCC 上下文注入,便于小图自检——一期同模式)。
+    """契约 synergy.v1.3 组装(纯计算,LCC 上下文注入,便于小图自检)。
     d_genes 为空/None 时疾病为 None,z_* 三字段全 None(ML/CLI 批量可无疾病)。"""
     import numpy as np
 
@@ -141,7 +139,7 @@ def _analyze_pair_from_context(
     a_norm = normalize_genes(a_genes)
     b_norm = normalize_genes(b_genes)
     d_norm = normalize_genes(d_genes) if d_genes else []
-    # 入网映射:交集外计数进 coverage,不静默丢(陷阱 #8;一期 coverage 同约定)
+    # 入网映射:交集外计数进 coverage,不静默丢
     a_lcc = sorted(g for g in a_norm if g in idx)
     b_lcc = sorted(g for g in b_norm if g in idx)
     d_lcc = sorted(g for g in d_norm if g in idx)
@@ -153,13 +151,13 @@ def _analyze_pair_from_context(
                  len(a_lcc), len(a_norm), len(b_lcc), len(b_norm),
                  len(d_lcc), len(d_norm), len(set(a_norm) & set(b_norm)))
 
-    # ---- s_AB 观测值 + 度匹配零分布(方案 §2.1:对 T_A/T_B 重采样) ----
+    # ---- s_AB 观测值 + 度匹配零分布(对 T_A/T_B 重采样) ----
     d_aa, _ = _mean_pair_within(Mt, idx, a_lcc)
     d_bb, _ = _mean_pair_within(Mt, idx, b_lcc)
     d_ab = _mean_pair_across(Mt, idx, a_lcc, b_lcc)
     s_obs = d_ab - (d_aa + d_bb) / 2.0
     rng = np.random.default_rng(seed)
-    bins = _build_degree_bins(degree_map, bin_size)  # 分箱建一次循环复用(一期同优化)
+    bins = _build_degree_bins(degree_map, bin_size)  # 分箱建一次循环复用
     s_null = np.empty(n_perm, dtype=float)
     for i in range(n_perm):
         ra = degree_matched_sample(degree_map, a_lcc, bin_size, rng, bins=bins)
@@ -171,16 +169,16 @@ def _analyze_pair_from_context(
     if sd > 0:
         z_sep = float((s_obs - mu) / sd)
     else:
-        # 零分布退化:z 输出 None 不伪装 z=0(一期邻近度同约定)
+        # 零分布退化:z 输出 None 不伪装 z=0
         z_sep = None
         logger.info("synergy s_AB 零分布退化(sd=0),z_sep=None")
-    p_lower = (1 + int((s_null <= s_obs).sum())) / (n_perm + 1)  # 重叠方向单尾,一期经验 p 同式
+    p_lower = (1 + int((s_null <= s_obs).sum())) / (n_perm + 1)  # 重叠方向单尾,经验 p 同式
     logger.debug("synergy %s×%s: d_aa=%.4f d_bb=%.4f d_ab=%.4f s_obs=%.4f | "
                  "零分布 mu=%.4f sd=%.4f z=%s p_lower=%.4f",
                  drug_a or "A", drug_b or "B", d_aa, d_bb, d_ab, s_obs,
                  mu, sd, z_sep, p_lower)
 
-    # ---- z_A/z_B/z_AB:一期邻近度检验编排复用(陷阱 #7,禁止复制实现) ----
+    # ---- z_A/z_B/z_AB:邻近度检验编排复用(禁止复制实现) ----
     # proximity_zscore 自带覆盖率保护/内部置换;传 None 让它读 PROXIMITY_* 配置。
     if d_norm:
         if progress:
@@ -200,7 +198,7 @@ def _analyze_pair_from_context(
     else:
         prox = {"z_a": None, "z_b": None, "z_ab": None}
 
-    # ---- geometry 标签:只述 Menche 几何事实,不做协同/拮抗断言(2026-11-17 定案) ----
+    # ---- geometry 标签:只述 Menche 几何事实,不做协同/拮抗断言 ----
     if s_obs < 0:
         label, basis = "overlap", "s_ab < 0"
     elif s_obs > 0:
@@ -210,8 +208,8 @@ def _analyze_pair_from_context(
 
     return {
         "schema": SYNERGY_SCHEMA,
-        # 算法版本戳(v1.3 增字段,见上方版本史):公式/阈值/排序规则改动须递增
-        # config.SYNERGY_BENCH_VERSION(清单 §5.3-1),存档据此区分新旧算法;协同
+        # 算法版本戳(见上方版本锚点注释):公式/阈值/排序规则改动须递增
+        # config.SYNERGY_BENCH_VERSION,存档据此区分新旧算法;协同
         # 预测无结果缓存,本戳不参与任何失效判定
         "synergy_bench_version": int(config.SYNERGY_BENCH_VERSION),
         "pair": {"drug_a": drug_a, "drug_b": drug_b},
@@ -233,10 +231,10 @@ def _analyze_pair_from_context(
         "proximity": prox,
         "geometry_label": label,
         "label_basis": basis,
-        "ranks": None,       # E1 分层排序(队友):重叠型按 z_ab、互补型按分离强度各排 Top-K
-        #                    v1.2 保留观察,二期结束无消费方即删(2026-11-25 定)
-        "reachability": None,  # v1.2 E6 挂载位:集成层经 mount_reachability 填充;
-        #                      null=未挂载或归一化缓存未就绪(见版本史注释)
+        "ranks": None,       # E1 分层排序槽位:重叠型按 z_ab、互补型按分离强度各排 Top-K
+        #                    保留观察,长期无消费方即删
+        "reachability": None,  # E6 挂载位:集成层经 mount_reachability 填充;
+        #                      null=未挂载或归一化缓存未就绪(见版本锚点注释)
         "meta": {"computed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                  "engine": "synergy.py",
                  "run": {"top_n": top_n, "sort": sort_rule,
@@ -245,14 +243,14 @@ def _analyze_pair_from_context(
 
 
 # 证据切片排序规则 id(契约 meta.run.sort 记账):两源分数各自归一到 [0,1] 后取最大,
-# 降序取前 N。冒烟启发版,正式口径归 §1.6 基准扫描定案。
+# 降序取前 N。冒烟启发版。
 SORT_RULE = "dual_source_max_norm"
 
 
 def slice_targets_top_n(df, n: int | None) -> list[str]:
     """靶点表按证据分切片(dual_source_max_norm):score_pchembl/score_dgidb 各自
     归一到 [0,1] 后取最大,降序取前 n;分数全缺的行垫 0 殿后。n=None 原样全量,
-    返回去重排序后的基因符号列表。API 与 CLI 共用的唯一定义点(定案 #7:切片在
+    返回去重排序后的基因符号列表。API 与 CLI 共用的唯一定义点(切片在
     调用方完成,核心数学不截断——本函数即"调用方侧"的公共实现)。"""
     import pandas as pd
 
@@ -273,15 +271,15 @@ def slice_targets_top_n(df, n: int | None) -> list[str]:
 
 
 def mount_reachability(contract: dict, targets_a=None, targets_b=None) -> dict:
-    """E6 挂载(v1.2,2026-11-25):把两药浓度可达性单药块填进契约 reachability
+    """E6 挂载:把两药浓度可达性单药块填进契约 reachability
     槽位。集成层组合函数(API 任务体与 CLI _synergy_one 共用),数学核心零改动;
     targets_a/b 为 merged v6 靶点 DataFrame(带 chmbl 明细列;None=该侧不挂,
     两侧都 None 时槽位保持 null 不动)。
     单药块 = reachability.v1 契约摘要;逐靶点 targets 明细(DataFrame)暂存块内,
-    由 archive_run 外移成 reachability_<药>.csv 后从 result.json 剥离(方案 B)
+    由 archive_run 外移成 reachability_<药>.csv 后从 result.json 剥离
     ——因此本函数返回的契约在 archive_run 之前**不可 JSON 序列化**,不经
     archive_run 的调用方(如基准直连 analyze_pair)须自行 pop targets。
-    sort_key = |z_sep| × min(w_a, w_b)(§12.1-E6 定稿乘积形式);z_sep=None
+    sort_key = |z_sep| × min(w_a, w_b)(乘积形式);z_sep=None
     (零分布退化)→ sort_key=None + sort_key_note="z_null"(排序末位+标注,
     不当 0)。归一化缓存未就绪(RuntimeError)→ 槽位显式 null + 警告日志,
     不伪造数据(陷阱纪律:静默降级是答辩雷)。"""
@@ -326,7 +324,7 @@ def mount_reachability(contract: dict, targets_a=None, targets_b=None) -> dict:
 
 
 def _split_reachability_details(contract: dict, out_dir: str) -> None:
-    """reachability 单药块内暂存的逐靶点明细(DataFrame)→ 运行目录 CSV(方案 B):
+    """reachability 单药块内暂存的逐靶点明细(DataFrame)→ 运行目录 CSV:
     result.json 只留摘要;空明细不写文件且 detail_file 置 null(不留悬空引用)。"""
     from .caching import save_csv_cache
 
@@ -348,7 +346,7 @@ def _split_reachability_details(contract: dict, out_dir: str) -> None:
 
 def archive_run(contract: dict, drug_a: str, drug_b: str) -> str:
     """契约 JSON 落盘到 synergy-results/<目录名>,返回目录名(Web/CLI 共用)。
-    v1.2:落盘前先把 reachability 块暂存的逐靶点明细外移成 CSV(见
+    落盘前先把 reachability 块暂存的逐靶点明细外移成 CSV(见
     _split_reachability_details)——剥离后的契约才是纯 JSON;任务体返回与
     jobs 轮询回放都发生在 archive 之后,前端拿到的永远是可序列化摘要。"""
     from WY import config
@@ -386,7 +384,7 @@ def list_results() -> list[dict]:
         row = {"run": name, "mtime": mtime, "ok": False, "reason": None,
                "drug_a": "", "drug_b": "", "disease": "", "geometry_label": "",
                "s_ab": None, "power_limited": None, "computed_at": "",
-               # v1.2 E6 行摘要字段(旧 v1.1 归档/未挂载时保持 None,前端显示"—")
+               # E6 行摘要字段(旧归档/未挂载时保持 None,前端显示"—")
                "r_tier_a": None, "r_tier_b": None, "r_high_conf": None,
                "r_sort_key": None, "r_sort_key_note": None,
                # unknown 档真因(按真因拆词,no_exposure/no_activity;无则 None)
@@ -409,9 +407,9 @@ def list_results() -> list[dict]:
                        s_ab=data.get("separation", {}).get("s_ab"),
                        power_limited=bool(data.get("inputs", {}).get("power_limited")),
                        computed_at=str(data.get("meta", {}).get("computed_at", "")))
-            # E6 行摘要(v1.2):分档两列 + 高置信 + 排序键;管理页保持新→旧时间序,
+            # E6 行摘要:分档两列 + 高置信 + 排序键;管理页保持新→旧时间序,
             # sort_key 只作展示列——E6 "整表按置信×惩罚排序"的排行语义归分析排行
-            # (协同页运行结果/批量汇总),不在结果管理页改序(2026-11-25 负责人定)
+            # (协同页运行结果/批量汇总),不在结果管理页改序
             r = data.get("reachability")
             if isinstance(r, dict):
                 row["r_tier_a"] = (r.get("drug_a") or {}).get("tier")
@@ -485,8 +483,8 @@ def analyze_pair(
     proximity_n_perm: int | None = None, progress=None,
 ) -> dict:
     """分离度协同预测主入口(API/CLI 共用;CLI 批量即对本函数按 pairs 循环)。
-    top_n/sort_rule 仅记账进 meta.run——切片在调用方完成(定案 #7),核心不截断。
-    proximity_n_perm=None 时一期邻近度读 PROXIMITY_N_PERM 配置默认。
+    top_n/sort_rule 仅记账进 meta.run——切片在调用方完成,核心不截断。
+    proximity_n_perm=None 时邻近度读 PROXIMITY_N_PERM 配置默认。
     背景互作组未构建时抛 InteractomeNotBuiltError,由调用方转用户提示。"""
     from WY import config
     from WY.core import interactome as itx

@@ -68,7 +68,7 @@ export function useMlProbeBadges(searchResults: Ref<Row[]>, flash: (msg: string)
     const rows = searchResults.value
       .filter((r) => selectedRows.value.has(rowGse(r)))
       // 已有新鲜结论(TTL 内)的行跳过,重复打网络无增量;过期/err 行自动重测;
-      // Shift+点击 = 强制重测(忽略缓存,QA 2026-11-09),本地数据集状态变化
+      // Shift+点击 = 强制重测(忽略缓存),本地数据集状态变化
       // 另有失效钩子(runJob/forceJob onDone)精准作废对应条目(总览不触发)
       .filter((r) => force || !freshBadge(rowGse(r)))
       .map((r) => ({ gse: rowGse(r), ...searchPlatformFor(rowGse(r)) }))

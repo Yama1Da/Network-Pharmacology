@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 设置页 ① 数据来源:抓取规模(OT/DisGeNET 页数)与 STRING 版本切换。
  * 快照由壳层下发(watch immediate 回填本栏 ref);保存成功 emit('saved', 新快照)
- * 由壳层统一回填各栏——对应拆分前 applySnapshot(r.snapshot) 的全量回填语义。 */
+ * 由壳层统一回填各栏。 */
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type SettingsSnapshot } from '../api'

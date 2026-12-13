@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Step 1 数据源与候选基因(Phase 4 D4 自 DockingView 拆出):PPI/富集缓存/
+/** Step 1 数据源与候选基因:PPI/富集缓存/
  * 手动基因三来源切换、候选指标与结构筛选。s1 与结构筛选结果由壳层持有
  * (genes 计算、Step 2 药名语境与 Step 6 归档前后缀都要读),本面板只做
  * 采集与展示,经三个事件回传:
@@ -8,9 +8,8 @@
  * - cleared:三态切换,壳层清当前来源与下游;
  * - checked:结构筛选完成(job onDone 或不做筛选的直接路径)。
  * expose 供壳层桥接:manualSession(Step 2 无药名语境)、ligCtx(配体代际
- * 守卫 P0-B 的来源上下文签名)、busy(busyLock 聚合)、allowAf(受体候选
- * 请求要用,勾选框在本面板)。
- * 配体自动获取原本内联在 selectSource 里跨组调用 fetchLigand,拆分后改 emit。 */
+ * 守卫的来源上下文签名)、busy(busyLock 聚合)、allowAf(受体候选
+ * 请求要用,勾选框在本面板)。 */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, type DockingSourceSummary, type DockingStructCheck } from '../api'
@@ -36,7 +35,7 @@ const ppiDirs = ref<{ name: string; display: string }[]>([])
 const enrFiles = ref<{ name: string; display: string }[]>([])
 const selSource = ref('')
 const manualGenes = ref('')
-// 手动基因对接专属入口:manual_* 桶不再混入 PPI/富集下拉,由此处接管
+// 手动基因对接专属入口:manual_* 桶不混入 PPI/富集下拉,由此处接管
 const manualMode = ref(false)
 const manualDirs = ref<{ name: string; n_genes: number; mtime: string; genes: string[] }[]>([])
 const manualPick = ref('')
@@ -100,7 +99,7 @@ async function useManual(): Promise<void> {
   if (!manualGenes.value.trim()) return
   const sid = await props.ensureSession()
   const r = await api.dockingSource(sid, { mode: 'manual', manual_genes: manualGenes.value })
-  // 手动路径不动已填的配体查询串(与原 useManual 一致,autoLigand=false)
+  // 手动路径不动已填的配体查询串(autoLigand=false)
   emit('picked', { drug: r.drug, disease: r.disease, hub: r.hub_count, enr: r.enr_count,
                    candidates: r.candidates, autoLigand: false })
 }

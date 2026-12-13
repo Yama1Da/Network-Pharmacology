@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""疾病相关性验证 benchmark(ML 优化期 B2):回答"ML 选出的基因对疾病真有意义吗"。
+"""疾病相关性验证 benchmark:回答"ML 选出的基因对疾病真有意义吗"。
 
-验证对象分两层,证据地位不同(工程/生物共同评审定稿,见 文件/ML优化期实施方案):
+验证对象分两层,证据地位不同:
 - **E1 ML 共识臂(主证据)**:共识 top-K(纯数据驱动,从未接触疾病知识)对已知
   疾病基因的富集。OT 与 DisGeNET 对此臂均为有效金标准,双库并报互为复核;
 - **E1b 全 shortlist(仅构成说明)**:shortlist 第三臂(平台排序)上游在
@@ -12,7 +12,7 @@
   network_algorithms.proximity_zscore(度匹配置换检验、LCC、入网率保护、固定
   seed)——与 RWR 模块的 recovery 验收同款指标,数字直接可比。
 
-统计口径(优化期方案 §B2 定稿):
+统计口径:
 - 背景宇宙 = 该 run 的候选池(ml_consensus_scores.csv 全表,即预过滤 top-N),
   不用全基因组——富集背景错误是本检验最经典的翻车点;
 - 经验 p = (1 + #{随机命中 ≥ 观测}) / (1 + N 抽),seed 由 config.ML_SEED
@@ -48,7 +48,7 @@ warnings.filterwarnings("ignore", category=UserWarning, module="sklearn")
 # 经验重抽样轮数(E1):抽 K 个基因成本低,1000 次 p 值分辨粒度足够;
 # E2 沿用平台标准 config.PROXIMITY_N_PERM(与 RWR 模块验收数字可比,不另立口径)
 _N_EMPIRICAL = 1000
-# A3 同款纪律:经验重抽样 seed 固定派生,同输入两次运行逐值一致
+# 纪律:经验重抽样 seed 固定派生,同输入两次运行逐值一致
 _EMP_SEED_OFFSET = 88021
 
 
@@ -132,7 +132,7 @@ def _gold_sets(disease: str) -> dict:
 
 def _empirical_enrichment(arm: list[str], gold: set[str], universe: list[str],
                           n_emp: int, seed: int) -> dict:
-    """经验 p + 超几何 sanity:宇宙固定为候选池,同输入逐值可复现(A3 纪律)。"""
+    """经验 p + 超几何 sanity:宇宙固定为候选池,同输入逐值可复现。"""
     from scipy.stats import hypergeom
 
     gold_u = gold & set(universe)

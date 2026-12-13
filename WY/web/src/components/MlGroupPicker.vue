@@ -9,7 +9,7 @@ import type { MlGroupField } from '../api'
 
 const props = defineProps<{
   fields: MlGroupField[]
-  /** 数据上下文 GSE:切换即清本选择器(拆分前由壳层 watch(gse) 统一清) */
+  /** 数据上下文 GSE:切换即清本选择器 */
   gse: string
   unusable: boolean
   flash: (msg: string) => void

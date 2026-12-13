@@ -3,8 +3,8 @@ import { useI18n } from 'vue-i18n'
 import { api, type MlProbeResult } from '../api'
 import { freshBadgeWithAge } from '../utils/probeBadgeCache'
 
-/** GSE 单检与可用性锁定(MlView ① 区)。GSE 确定后预检(每 GSE 一次;
- * 徽章命中则豁免,2026-11-10 QA 拍板):批检与单检同走后端 _probe_one,
+/** GSE 单检与可用性锁定(MlView ① 区)。GSE 确定后预检(每 GSE 一次,
+ * 徽章命中则豁免):批检与单检同走后端 _probe_one,
  * 1h TTL 内绿/红结论相同——命中即跳过单检(省一次 Range 请求与缓存命中时的
  * 全矩阵解析),红点直接锁定;灰(unknown)、err(不缓存,重试有真实价值)、
  * 无徽章(直填/超时)照旧单检。unusable 是②③两区的禁用总闸(徽章直锁 +
@@ -73,8 +73,8 @@ export function useMlGseProbe(
   const probeErr = computed(() => probe.value?.err ?? '')
   const probeAssess = computed(() => probe.value?.assess ?? null)
   const unusable = computed(() => {
-    // 徽章直锁:批检判 unusable 的红点数据集跳过单检,选中即锁(2026-11-10 QA;
-    // 批检返回体无 annot_missing 字段,不能靠合成 assess 判定,须按 status 直锁)
+    // 徽章直锁:批检判 unusable 的红点数据集跳过单检,选中即锁
+    // (批检返回体无 annot_missing 字段,不能靠合成 assess 判定,须按 status 直锁)
     if (hasGse.value && badgeApplied.value?.status === 'unusable') return true
     const p = probe.value
     const a = probeAssess.value

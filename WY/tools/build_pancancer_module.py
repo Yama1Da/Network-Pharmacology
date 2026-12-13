@@ -1,21 +1,20 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""构建泛癌对照基因集（二期 1.9）：Open Targets 癌症靶点 ∪ CancerMine 癌症驱动基因。
+"""构建泛癌对照基因集：Open Targets 癌症靶点 ∪ CancerMine 癌症驱动基因。
 
-背景（清单 §1.9 / 方案 §3.3 B5 定稿）：DrugComb 药对评测里，细胞系无法映射到具体
+背景：DrugComb 药对评测里，细胞系无法映射到具体
 癌种的组合**不剔除**，改挂"泛癌对照模块"分层报告；该对照必须是一个"泛癌"基因集，
 而不是全基因组——全基因组会把疾病模块信号稀释成噪声，对照就失去意义。
 
 数据源（均为开放许可，且都不含 COSMIC CGC / MSigDB）：
   1. Open Targets Platform GraphQL（CC BY 4.0）：cancer 的关联靶点。
      疾病编号用 MONDO_0004992——OT 平台已迁 MONDO 主键，老 EFO 编号（如
-     EFO_0000311）查询返回 HTTP 200 + disease:null 而非报错（2026-11-18 实证），
+     EFO_0000311）查询返回 HTTP 200 + disease:null 而非报错，
      网络重试层拦不住，会静默拿到空臂；
   2. CancerMine（CC0）：文献挖掘的 driver / oncogene / tumor_suppressor。
-原定 NCG 因官网停服（2026-11-18 实测维护中；最新为 2022 年 NCGHD 7.0、无 8.0）
-改用 CancerMine。
+未用 NCG：官网长期停服维护（数据停留在 NCGHD 7.0），改用 CancerMine。
 
-**CancerMine 取数策略（2026-11-18 定案：不依赖 Zenodo 可达性）**
+**CancerMine 取数策略（不依赖 Zenodo 可达性）**
 Zenodo 在国内 DNS 被污染，在线下载经常失败；因此主路径是**手动下载 + 本地快照**：
     1) 在能访问 Zenodo 的环境（VPN）下载 cancermine_collated.tsv；
     2) 跑一次带 --cancermine-file（指向下载的 tsv）与 --cancermine-update 的构建
@@ -47,7 +46,7 @@ from WY import config
 from WY.core.http_client import request_with_retry
 
 OT_GRAPHQL = "https://api.platform.opentargets.org/api/v4/graphql"
-# OT 已迁 MONDO 主键（2026-11-18 实证）：老 EFO_0000311 查询返回 200+disease:null，
+# OT 已迁 MONDO 主键：老 EFO_0000311 查询返回 200+disease:null，
 # 与四库检索 find_disease_id 优先 MONDO 的取向一致，勿改回 EFO 编号。
 OT_DISEASE_ID = "MONDO_0004992"  # cancer
 ZENODO_CONCEPT_DOI = "10.5281/zenodo.1156241"
@@ -362,7 +361,7 @@ def build(*, force: bool = False, offline: bool = False,
         ot_symbols, ot_name = fetch_ot_targets(disease_id)
         if not ot_symbols:
             # 空结果当场抛错、不写缓存：OT 迁 MONDO 后老编号返回 200+null（无
-            # errors），重试层看是成功——2026-11-18 实证空缓存落盘会让对照静默缺臂
+            # errors），重试层看是成功——空缓存落盘会让对照静默缺臂
             raise PancancerError(
                 f"Open Targets 疾病 {disease_id} 一条靶点都没拿到（HTTP 层成功但"
                 "疾病查空，多为疾病编号失效/上游接口改动）——不写缓存，核对编号后重试")
@@ -386,7 +385,7 @@ def build(*, force: bool = False, offline: bool = False,
     union = sorted(ot_set | cm_set)
     if not union:
         raise PancancerError("并集为空：两个来源都没拿到基因")
-    # 验收门 1（2026-11-18 增）：两源各至少命中一条——单臂缺失时并集数量可能
+    # 验收门 1：两源各至少命中一条——单臂缺失时并集数量可能
     # 依然可观（CancerMine 单臂 ~4000），不拦住则对照悄悄降级（OT 空缓存事故实证）
     empty_arms = [name for name, subset in
                   (("Open Targets", ot_set), ("CancerMine", cm_set)) if not subset]
@@ -426,7 +425,7 @@ def build(*, force: bool = False, offline: bool = False,
         "overlap": len(ot_set & cm_set),
         "markers_ok": True,
         "parquet": os.path.basename(parquet_path),
-        "note": "NCG 官网 2026-11 停服，改用 CancerMine（CC0）；"
+        "note": "NCG 官网停服，改用 CancerMine（CC0）；"
                 "CancerMine 走本地快照，不依赖 Zenodo 可达性。",
     }
     _write_json(os.path.join(out_dir, "meta.json"), meta)
@@ -434,7 +433,7 @@ def build(*, force: bool = False, offline: bool = False,
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="构建泛癌对照基因集（二期 1.9）")
+    parser = argparse.ArgumentParser(description="构建泛癌对照基因集")
     parser.add_argument("--force", action="store_true",
                         help="忽略 OT raw 缓存/旧产物重建（仍优先本地快照）")
     parser.add_argument("--refresh", action="store_true",

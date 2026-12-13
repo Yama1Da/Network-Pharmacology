@@ -15,8 +15,8 @@ from WY.core.interactome import (build_interactome, clean_old_version_caches,
 router = APIRouter()
 
 
-# 在途构建登记(2026-11 审计 M:build 端点此前无防重,双击/失败重试会让两个
-# job 并发下载同一批文件互写 .part/.tmp,浪费流量且必然有一边报错)。单进程
+# 在途构建登记(防重):双击/失败重试的并发提交会让两个
+# job 并发下载同一批文件互写 .part/.tmp,浪费流量且必然有一边报错。单进程
 # 单用户定位下用模块级登记足够;返回同一个 job_id 让第二次点击自然并入第一次,
 # 前端按既有 job_id 轮询即可(向后兼容,不认识新字段也不影响)。
 _build_job_lock = threading.Lock()
@@ -53,7 +53,7 @@ def interactome_build() -> dict:
     def task(progress) -> dict:
         # interactome 的回调签名是 (stage, fraction, detail),适配成 job 进度的 (fraction, text);
         # 直接透传会因参数个数不符每次抛 TypeError,前端全程看不到构建进度。
-        # 文案走 core 词典(A 方案):阶段键 → 词典键,未知阶段回退显示阶段键本身(与旧 stage_text.get 同语义)
+        # 文案走 core 词典:阶段键 → 词典键,未知阶段回退显示阶段键本身。
         stage_text_key = {
             "download_links": "itx.prog.download_links",
             "download_info": "itx.prog.download_info",
