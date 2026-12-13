@@ -233,3 +233,67 @@ class TestDiamondSpeedupEquivalence:
             got = dmo.diamond_expand(ctx, seeds, n=n)
             assert got["join_order"] == _diamond_reference(ctx, seeds, n)
             assert len(got["join_order"]) == k_add
+
+
+# ---- 新增数 K 口径(2026-12-13,网页面板 / CLI modules / 留一法回测统一) ----
+
+class TestKAdd:
+    """k_add = 每轮各方法新增的基因数,模块规模 = 落在 LCC 的种子数 + k_add。
+    n 口径(模块总规模)原样保留,只给 benchmark/consensus_ablation.py 用。"""
+
+    def test_expands_regardless_of_seed_count(self, ctx):
+        """n 口径下种子数 ≥ N 即零扩张(网页面板 N 上限 300,大靶点集疾病全踩中,
+        台账 B16);K 口径只看新增数。"""
+        res = dmo.consensus_targets(ctx, ["A", "B"], k_add=1, k=2)
+        assert res["ok"] is True and res["k_add"] == 1
+        assert set(res["module_sizes"].values()) == {3}      # 2 种子 + 1,三方法等长
+        assert res["modules"]["diamond"][2:] == ["C"]        # k_out=2 最显著者入模
+        assert len(res["consensus"]) == 3
+
+    def test_equals_n_mode_when_n_is_seeds_plus_k(self):
+        """等价性:k_add=K 与 n=种子数+K 的模块与共识表逐格相同(种子全在图内)。"""
+        g = nx.relabel_nodes(nx.barabasi_albert_graph(120, 3, seed=5),
+                             {i: f"G{i:03d}" for i in range(120)})
+        ctx = _ctx_from_graph(g)
+        rng = np.random.default_rng(0)
+        for _ in range(3):
+            seeds = sorted(rng.choice(sorted(g.nodes), size=int(rng.integers(1, 60)),
+                                      replace=False).tolist())
+            k_add = int(rng.integers(1, 30))
+            a = dmo.consensus_targets(ctx, seeds, k_add=k_add, k=2)
+            b = dmo.consensus_targets(ctx, seeds, n=len(seeds) + k_add, k=2)
+            pd.testing.assert_frame_equal(a["consensus"], b["consensus"])
+            assert a["modules"] == b["modules"]
+            assert a["k_add"] == k_add and b["k_add"] is None
+
+    def test_seeds_out_of_lcc_not_counted(self, ctx):
+        """目标规模只数落在 LCC 的种子(陷阱#3 的计数口径同源):[A, Z] + 新增 2 → 模块 3。"""
+        res = dmo.diamond_expand(ctx, ["A", "Z"], k_add=2)
+        assert len(res["module"]) == 3 and res["n_added"] == 2
+        assert res["coverage"]["seeds_out_of_lcc"] == ["Z"]
+
+    def test_unavailable_loud(self, ctx):
+        """可新增的候选不足 K:响亮报错,不产出规模不齐的共识(陷阱#4)。n 口径
+        同样情形沿用旧行为——零扩张、不报错(consensus_ablation 依赖)。"""
+        res = dmo.consensus_targets(ctx, ["A", "B"], k_add=5)  # 图里只剩 4 个非种子
+        assert res["ok"] is False and res["error"] == "k_add_unavailable"
+        assert res["consensus"] is None and res["k_add"] == 5
+        old = dmo.consensus_targets(ctx, ["A", "B"], n=1)
+        assert old["ok"] is True and set(old["module_sizes"].values()) == {2}
+
+    def test_bad_args_rejected(self, ctx):
+        with pytest.raises(ValueError):
+            dmo.diamond_expand(ctx, ["A", "B"], n=5, k_add=1)  # 两种口径只能给一个
+        for bad in (0, -3):
+            with pytest.raises(ValueError):
+                dmo.consensus_targets(ctx, ["A", "B"], k_add=bad)
+            with pytest.raises(ValueError):                   # 开跑置换之前就拒绝
+                dmo.module_significance(ctx, ["A", "B"], k_add=bad, n_perms=2)
+
+    def test_significance_same_k_for_null_seeds(self, ctx):
+        """置换检验:零模型种子集与观测同样大小,K 口径下每次置换同样新增
+        k_add 个——观测与零分布的模块规模才齐。"""
+        out = dmo.module_significance(ctx, ["A", "B"], k_add=2, n_perms=3, null_seed=0)
+        assert out["k_add"] == 2 and out["n"] == 4
+        assert all(m["n_perms"] == 3 and 0 < m["p"] <= 1.0
+                   for m in out["methods"].values())

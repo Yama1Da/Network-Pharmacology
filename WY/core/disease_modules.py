@@ -14,7 +14,8 @@ benchmark/disease_module_benchmark.py(1.8,队友)。
   2) scipy.stats.hypergeom 参数顺序:M=全图节点数, n=模块内节点数,
      N=候选节点度数——填错位不报错但结果错(tests 有手算对照用例)
   3) 种子集先与互作组节点取交集,交集外基因计数入报告(不静默丢)
-  4) 三方法同一个 N、同一个输入,否则共识无可比性
+  4) 三方法同一个目标规模、同一个输入,否则共识无可比性(规模口径两种,
+     见 _resolve_target:模块总规模 n / 每轮新增数 k_add)
   5) 共识平均秩统一"秩从 1 开始"
 """
 
@@ -44,6 +45,34 @@ def _consensus_k(k=None) -> int:
     if k is not None:
         return int(k)
     return int(_plan_or_config("CONSENSUS_MIN_METHODS", 2, "一致性标记 k"))
+
+
+def _module_k(k_add=None) -> int:
+    """每轮新增数 K 的默认值(2026-12-13 起网页面板、CLI modules 与留一法回测
+    的统一口径,默认 100;同受 _plan_or_config 与方案定稿值的一致性校验)。
+    只解析默认值——core 各入口的 k_add=None 表示走 n 口径,调用方要 K 口径
+    必须传入解析后的整数。"""
+    if k_add is not None:
+        return int(k_add)
+    return int(_plan_or_config("MODULE_EXPAND_K", 100, "模块新增数 K"))
+
+
+def _resolve_target(seeds_in_lcc: int, n=None, k_add=None) -> int:
+    """扩张目标规模(= 模块总规模),三方法共用(陷阱#4)。两种互斥口径:
+      n     —— 直接给模块总规模 N(方案 §4.1 原口径;benchmark/consensus_ablation
+               仍用):种子数 ≥ N 时扩张余量为 0;
+      k_add —— 给每轮新增数 K:N = 落在 LCC 的种子数 + K,与种子集大小无关。
+               原口径下靶点数 ≥ N 的疾病三方法零扩张、一致子集即种子本身
+               (网页面板 N 上限 300,本机 20 个疾病缓存里 16 个踩中;台账 B14/B16)。
+    两个都给或 k_add < 1 是调用方错误,响亮拒绝(ValueError)。"""
+    if n is not None and k_add is not None:
+        raise ValueError("n(模块总规模)与 k_add(新增数)只能给一个")
+    if k_add is not None:
+        k = int(k_add)
+        if k < 1:
+            raise ValueError(f"k_add 必须 ≥ 1(每轮各方法新增的基因数),收到 {k}")
+        return int(seeds_in_lcc) + k
+    return int(_module_size(n))
 
 
 def _graph_from_ctx(ctx) -> "nx.Graph":
@@ -98,14 +127,15 @@ def _diamond_pvalues(k_out, n_mod: int, k, M: int):
                         np.asarray(k, dtype=int))
 
 
-def diamond_expand(ctx, seeds, n=None, step_progress=None) -> dict:
+def diamond_expand(ctx, seeds, n=None, step_progress=None, k_add=None) -> dict:
     """DIAMOnD 扩张(Ghiassian 2015,严格按原文逐步度校正超几何):
     每步对全部候选重算超几何尾部 p(陷阱#1:先正确后优化,不做增量优化),
     取最小者入模。p 值按 (k_out, 度数) 组合去重后批量计算(2026-12-12 无损
     提速):同一步内组合重复率很高,逐候选调 scipy 是真实图的主成本项;数值
     与逐个计算完全相同,等价性由 test_disease_modules 钉住。tie-break 为原文未定义的复现性微决策,钉死:
     p 升序 → k_out 降序(连接更多者优先,贴近原文意图)→ 基因字典序
-    (可复现红线 §1.2-8 同款)。种子先交集(陷阱#3)。
+    (可复现红线 §1.2-8 同款)。种子先交集(陷阱#3)。规模口径二选一,
+    见 _resolve_target(n = 模块总规模 / k_add = 每轮新增数)。
     step_progress: 可选 (method, done, total) 回调,每入模一步上报一次——
     UI 进度条用(真实图分钟级,治"死态");core 不解释语义,CLI 不传零开销,
     且只读不动结果,不影响可复现性。"""
@@ -115,7 +145,7 @@ def diamond_expand(ctx, seeds, n=None, step_progress=None) -> dict:
     g = _graph_from_ctx(ctx)
     adjacency = {v: set(g[v]) for v in nodes}
     seed_in, seed_out = _seeds_intersect(ctx, seeds)
-    n_target = int(_module_size(n))
+    n_target = _resolve_target(len(seed_in), n, k_add)
     module = list(seed_in)          # 种子在前(基因序)
     mod_set = set(module)
     join_order: list[str] = []
@@ -154,17 +184,18 @@ def diamond_expand(ctx, seeds, n=None, step_progress=None) -> dict:
                          "seeds_out_of_lcc": seed_out}}
 
 
-def neighbor_expansion(ctx, seeds, n=None) -> dict:
+def neighbor_expansion(ctx, seeds, n=None, k_add=None) -> dict:
     """近邻度扩张(方案 §4.1 最朴素对照):按对种子集的直接连接数降序扩张。
     兜底规则(钉注释):连接数 ≥1 的候选不足时,余量按全图度数降序补齐
-    ——为保三方法同一个 N 的可比性(陷阱#4),不是算法语义的一部分。"""
+    ——为保三方法同一个目标规模的可比性(陷阱#4,口径见 _resolve_target),
+    不是算法语义的一部分。"""
     nodes, idx, _Mt, degree_map = ctx
     import networkx as nx
 
     g = _graph_from_ctx(ctx)
     adjacency = {v: set(g[v]) for v in nodes}
     seed_in, seed_out = _seeds_intersect(ctx, seeds)
-    n_target = int(_module_size(n))
+    n_target = _resolve_target(len(seed_in), n, k_add)
     module = list(seed_in)
     mod_set = set(module)
     seed_set = set(seed_in)
@@ -184,23 +215,23 @@ def neighbor_expansion(ctx, seeds, n=None) -> dict:
                          "seeds_out_of_lcc": seed_out}}
 
 
-def rwr_module(ctx, seeds, n=None) -> dict:
+def rwr_module(ctx, seeds, n=None, k_add=None) -> dict:
     """RWR 取 top-N 为模块(方案 §4.1:一期 network_algorithms 零改动复用,
     陷阱:禁止复制实现——本函数只做编排)。alpha/tol/max_iter 读一期
-    config.RWR_*;秩 = RWR 得分降序(种子行在前)。"""
+    config.RWR_*;秩 = RWR 得分降序(种子行在前)。规模口径见 _resolve_target。"""
     from WY import config
     from .network_algorithms import _rwr_from_context
 
+    seed_in, seed_out = _seeds_intersect(ctx, seeds)
+    n_target = _resolve_target(len(seed_in), n, k_add)  # 先校验口径,再花时间跑 RWR
     res = _rwr_from_context(ctx, seeds, config.RWR_ALPHA, config.RWR_TOL,
                             config.RWR_MAX_ITER, top_nonseed=None)
-    seed_in, seed_out = _seeds_intersect(ctx, seeds)
     if not res.get("ok"):
         return {"ok": False, "error": res.get("error"), "module": [],
                 "join_order": [], "n_added": 0,
                 "coverage": {"seeds_in_lcc": len(seed_in),
                              "seeds_total": len(seeds),
                              "seeds_out_of_lcc": seed_out}}
-    n_target = int(_module_size(n))
     seed_in = [row["gene"] for row in res["seeds"]]
     take = max(0, n_target - len(seed_in))
     module = seed_in + [row["gene"] for row in res["top_nonseed"][:take]]
@@ -220,21 +251,26 @@ def _method_ranks(module: list[str], join_order: list[str]) -> dict:
     return {g: i + 1 for i, g in enumerate(dict.fromkeys(order))}
 
 
-def consensus_targets(ctx, seeds, *, n=None, k=None, step_progress=None) -> dict:
+def consensus_targets(ctx, seeds, *, n=None, k=None, step_progress=None,
+                      k_add=None) -> dict:
     """三方法 + Borda 共识(§4.2)。返回:
-      schema / modules(三方法同 N 同输入,陷阱#4)/ consensus 表
+      schema / modules(三方法同一目标规模、同一输入,陷阱#4)/ consensus 表
       (gene, rwr_rank, diamond_rank, neighbor_rank, n_methods,
        consensus_score, consistent, is_seed, 各方法成员布尔列)/ coverage。
     秩从 1 开始(陷阱#5);非成员 = NaN;consensus_score = 所属方法秩的
     平均(Borda);consistent = n_methods ≥ k(默认 2)。
     consensus 表序:consensus_score 升序(更优在前)→ n_methods 降序 → 基因序。
+    种子在三方法里秩相同且排在前,所以表里种子在前、新增基因在后。
+    规模口径二选一(见 _resolve_target):n = 模块总规模;k_add = 每轮新增数
+    ——此时三方法必须恰好各新增 k_add 个,做不到(可新增的候选不足)返回
+    ok=False、error="k_add_unavailable",不产出规模不齐的共识。
     step_progress: 透传 diamond_expand 的逐步回调(见该函数 docstring)——
     RWR/近邻扩张秒级,不上报;回调结果不入返回值,可复现性不受影响。"""
     import pandas as pd
 
-    dm = diamond_expand(ctx, seeds, n, step_progress=step_progress)
-    nb = neighbor_expansion(ctx, seeds, n)
-    rw = rwr_module(ctx, seeds, n)
+    dm = diamond_expand(ctx, seeds, n, step_progress=step_progress, k_add=k_add)
+    nb = neighbor_expansion(ctx, seeds, n, k_add=k_add)
+    rw = rwr_module(ctx, seeds, n, k_add=k_add)
     seed_in, seed_out = _seeds_intersect(ctx, seeds)
     if not rw.get("ok"):
         # 错误值走稳定枚举(一期 empty_after_filter 同款),文案归 API 层按
@@ -245,6 +281,18 @@ def consensus_targets(ctx, seeds, *, n=None, k=None, step_progress=None) -> dict
                 "modules": {"diamond": dm["module"], "neighbor": nb["module"],
                             "rwr": []},
                 "coverage": dm["coverage"]}
+    added = {"rwr": int(rw["n_added"]), "diamond": int(dm["n_added"]),
+             "neighbor": int(nb["n_added"])}
+    if k_add is not None and (len(set(added.values())) != 1
+                              or added["rwr"] != int(k_add)):
+        # K 口径:三方法规模不齐就没有可比性(陷阱#4)——响亮报错。n 口径沿用
+        # 旧行为(种子数 ≥ N 时零扩张、一致子集即种子),消融脚本依赖该行为
+        logger.error("疾病模块新增数不足: 需要 %s, 实际 %s", k_add, added)
+        return {"schema": CONSENSUS_SCHEMA, "ok": False,
+                "error": "k_add_unavailable", "consensus": None,
+                "modules": {"diamond": dm["module"], "neighbor": nb["module"],
+                            "rwr": rw["module"]},
+                "coverage": dm["coverage"], "k_add": int(k_add)}
     ranks = {"rwr": _method_ranks(rw["module"], rw["join_order"]),
              "diamond": _method_ranks(dm["module"], dm["join_order"]),
              "neighbor": _method_ranks(nb["module"], nb["join_order"])}
@@ -280,15 +328,19 @@ def consensus_targets(ctx, seeds, *, n=None, k=None, step_progress=None) -> dict
             "module_sizes": {"rwr": len(rw["module"]),
                              "diamond": len(dm["module"]),
                              "neighbor": len(nb["module"])},
-            "consensus": df, "coverage": coverage, "k": kk}
+            "consensus": df, "coverage": coverage, "k": kk,
+            "k_add": int(k_add) if k_add is not None else None}
 
 
-def module_significance(ctx, seeds, *, n=None, n_perms=None,
+def module_significance(ctx, seeds, *, n=None, k_add=None, n_perms=None,
                         null_seed=None, perm_progress=None) -> dict:
     """三方法模块显著性(§4.2,度匹配零模型,一期框架复用):
     观测统计 = 模块内部边数(cohesion);零分布 = degree_matched_sample
     重抽种子集 → 同一方法扩张 → 内部边数;经验单侧 p = (1+#{null>=obs})
     /(perms+1)(富集方向,一期邻近度经验 p 同式)。
+    规模口径与 consensus_targets 同一个 _resolve_target(n / k_add 二选一):
+    零模型种子集与观测种子集同样大小,K 口径下每次扩张同样新增 k_add 个,
+    观测与零分布的模块规模才齐。
     n_perms 默认 RWR_NULL_PERMS,null_seed 默认 RWR_NULL_SEED(一期同源)。
     成本注记(§12.1-E4 同款):DIAMOnD 零分布 = perms × 逐步扩张,真实图
     分钟级起,批量前先小 perms 试跑(陷阱#1 先正确后优化)。
@@ -299,7 +351,7 @@ def module_significance(ctx, seeds, *, n=None, n_perms=None,
 
     nodes, idx, Mt, degree_map = ctx
     seed_in, _out = _seeds_intersect(ctx, seeds)
-    n_target = int(_module_size(n))
+    n_target = _resolve_target(len(seed_in), n, k_add)
     from WY import config
 
     perms = int(n_perms) if n_perms is not None else int(config.RWR_NULL_PERMS)
@@ -311,10 +363,12 @@ def module_significance(ctx, seeds, *, n=None, n_perms=None,
     def cohesion(members: set) -> int:
         return int(sum(1 for u, v in g.edges() if u in members and v in members))
 
+    # 零模型种子集与观测种子集同样大小(且全在 LCC 内):同一口径解析出的目标
+    # 规模与观测一致——K 口径下每次置换同样新增 k_add 个
     expanders = {
-        "rwr": lambda ss: rwr_module(ctx, ss, n_target)["module"],
-        "diamond": lambda ss: diamond_expand(ctx, ss, n_target)["module"],
-        "neighbor": lambda ss: neighbor_expansion(ctx, ss, n_target)["module"],
+        "rwr": lambda ss: rwr_module(ctx, ss, n, k_add)["module"],
+        "diamond": lambda ss: diamond_expand(ctx, ss, n, k_add=k_add)["module"],
+        "neighbor": lambda ss: neighbor_expansion(ctx, ss, n, k_add=k_add)["module"],
     }
     out = {}
     for name, expand in expanders.items():
@@ -332,6 +386,7 @@ def module_significance(ctx, seeds, *, n=None, n_perms=None,
                      "p": p}
     logger.info("疾病模块显著性: %s", {m: v["p"] for m, v in out.items()})
     return {"schema": CONSENSUS_SCHEMA, "n": n_target, "n_perms": perms,
+            "k_add": int(k_add) if k_add is not None else None,
             "methods": out, "seed_in_lcc": len(seed_in)}
 
 

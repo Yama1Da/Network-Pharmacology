@@ -2094,8 +2094,9 @@ def test_modules_consensus_names_mode_flow(client, monkeypatch):
     monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
     captured = {}
 
-    def _fake_consensus_targets(ctx, seeds, n=None, k=None, step_progress=None):
-        captured.update(seeds=list(seeds), n=n, k=k)
+    def _fake_consensus_targets(ctx, seeds, n=None, k=None, step_progress=None,
+                                k_add=None):
+        captured.update(seeds=list(seeds), n=n, k_add=k_add, k=k)
         return _fake_consensus_result()
 
     monkeypatch.setattr("WY.core.disease_modules.consensus_targets", _fake_consensus_targets)
@@ -2104,21 +2105,28 @@ def test_modules_consensus_names_mode_flow(client, monkeypatch):
     r = client.post("/api/modules/consensus",
                     json={"directory_rel": "consensus_demo_data", "prefix": "demo",
                           "mode": "names", "drug": "x", "disease": "cancer",
-                          "n": 30, "k": 2, "n_perms": 0})
+                          "k_add": 30, "k": 2, "n_perms": 0})
     assert r.status_code == 200
     job = _wait_job(client, r.json()["job_id"])
     assert job["status"] == "done"
     body = job["result"]
     assert body["ok"] is True and body["schema"] == "consensus.v1"
     assert captured["seeds"] == ["GENA", "GENB", "GENX"]  # 大写归一 + 去重 + 字母序
-    assert captured["n"] == 30 and captured["k"] == 2
+    assert captured["k_add"] == 30 and captured["n"] is None and captured["k"] == 2
     rows = body["rows"]
+    # 完整表(种子在前),不截断:界面长度由前端内部滚动框控制,不靠截断行数
+    assert [row["gene"] for row in rows] == ["GENA", "GENB", "GENC"]
     # NaN 秩 → JSON null(Starlette allow_nan=False,NaN 直传会 500);秩取整
     assert rows[0]["neighbor_rank"] is None and rows[0]["rwr_rank"] == 1
-    assert rows[0]["consistent"] is True and rows[1]["is_seed"] is False
+    assert rows[0]["is_seed"] is True and rows[0]["consistent"] is True
+    assert rows[1]["diamond_rank"] is None and rows[1]["is_seed"] is False
+    assert rows[2]["rwr_rank"] is None and rows[2]["consistent"] is False
     assert body["coverage"]["seeds_out_of_lcc"] == ["GENX"]
-    assert body["degenerate"] is False  # 3 种子 < N=30,正常扩张态
+    assert body["params"] == {"k_add": 30, "k": 2, "n_perms": None}
+    assert body["added_total"] == 2 and body["consistent_added"] == 1
+    # 一致子集含种子(填入分析输入后种子仍在输入里);退化态随 N 口径一并移除
     assert body["consistent_genes"] == 2 and body["consistent_list"] == ["GENA", "GENB"]
+    assert "degenerate" not in body and "rows_total" not in body
     assert body["files_written"] == ["demo_consensus_targets.csv", "demo_consensus_methods.csv"]
     assert os.path.isfile(os.path.join(d, "demo_consensus_targets.csv"))
     assert os.path.isfile(os.path.join(d, "demo_consensus_methods.csv"))
@@ -2135,7 +2143,7 @@ def test_modules_consensus_genes_mode_reads_query_genes(client, monkeypatch):
     monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
     captured = {}
 
-    def _fake(ctx, seeds, n=None, k=None, step_progress=None):
+    def _fake(ctx, seeds, n=None, k=None, step_progress=None, k_add=None):
         captured.update(seeds=list(seeds))
         return _fake_consensus_result()
 
@@ -2155,7 +2163,10 @@ def test_modules_consensus_guards_and_failures(client, monkeypatch):
                        json={"directory_rel": "x", "prefix": "p", "mode": "bad"}).status_code == 400
     assert client.post("/api/modules/consensus",
                        json={"directory_rel": "x", "prefix": "p", "mode": "genes",
-                             "n": 5}).status_code == 400
+                             "n": 5}).status_code == 400      # 已废弃的 n:传了即 400
+    assert client.post("/api/modules/consensus",
+                       json={"directory_rel": "x", "prefix": "p", "mode": "genes",
+                             "k_add": 0}).status_code == 400
     assert client.post("/api/modules/consensus",
                        json={"directory_rel": "../outside", "prefix": "p",
                              "mode": "genes"}).status_code == 404
@@ -2177,6 +2188,103 @@ def test_modules_consensus_guards_and_failures(client, monkeypatch):
                           "mode": "genes", "genes_text": "A,B"})
     job = _wait_job(client, r.json()["job_id"])
     assert job["result"] == {"ok": False, "reason": "rwr_failed"}
+
+
+def test_modules_consensus_k_add_contract(client, monkeypatch):
+    """K 口径契约(2026-12-13,台账 B16):k_add 不传走默认 100(config 与方案定稿值
+    一致,经 _module_k);下限 1 可用;可新增基因不足走稳定枚举 k_add_unavailable。"""
+    d = os.path.join(config.DOWNLOADS_DIR, "consensus_k_data")
+    os.makedirs(d, exist_ok=True)
+    monkeypatch.setattr("WY.core.interactome.is_built", lambda: True)
+    monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
+    captured = {}
+
+    def _fake(ctx, seeds, n=None, k=None, step_progress=None, k_add=None):
+        captured.update(n=n, k_add=k_add)
+        return _fake_consensus_result()
+
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets", _fake)
+    body = {"directory_rel": "consensus_k_data", "prefix": "p", "mode": "genes",
+            "genes_text": "A,B"}
+    for bad in (-1, 301):
+        assert client.post("/api/modules/consensus",
+                           json={**body, "k_add": bad}).status_code == 400
+    job = _wait_job(client, client.post("/api/modules/consensus", json=body).json()["job_id"])
+    assert job["result"]["ok"] is True
+    assert captured == {"n": None, "k_add": 100}          # 只走 K 口径,不回落到 n
+    assert job["result"]["params"]["k_add"] == 100
+    job = _wait_job(client, client.post("/api/modules/consensus",
+                                         json={**body, "k_add": 1}).json()["job_id"])
+    assert job["result"]["params"]["k_add"] == 1
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets",
+                        lambda *a, **k: {"ok": False, "error": "k_add_unavailable"})
+    job = _wait_job(client, client.post("/api/modules/consensus", json=body).json()["job_id"])
+    assert job["result"] == {"ok": False, "reason": "k_add_unavailable"}
+
+
+def test_diamond_step_progress_counts_added_not_module_size():
+    """进度条按"已新增 / K"走:大靶点集疾病种子占了模块的九成以上,按模块大小
+    算会让第一步就跳到 90% 以上。"""
+    from WY.api.modules import _diamond_step_progress as step
+
+    assert step(1452, 1551, 100) == (pytest.approx(0.154), 1)      # 肝癌 1451 种子的第一步
+    assert step(1551, 1551, 100) == (pytest.approx(0.55), 100)     # 收尾恰到 0.55
+    assert step(3, 32, 30) == (pytest.approx(0.15 + 0.4 / 30), 1)  # 小种子集同一个式子
+    assert step(0, 32, 30) == (pytest.approx(0.15), 0)             # 两端钳位
+    assert step(999, 32, 30) == (pytest.approx(0.55), 30)
+
+
+def test_modules_consensus_returns_full_table_untruncated(client, monkeypatch):
+    """完整表不截断(2026-12-13 负责人定:界面长度由前端内部滚动框控制):肝癌量级
+    ——1451 个种子 + 177 个新增基因一行不少,种子在前。旧实现在 200 行处截断,
+    这类疾病拿到的全是种子行。"""
+    d = os.path.join(config.DOWNLOADS_DIR, "consensus_full_data")
+    os.makedirs(d, exist_ok=True)
+    monkeypatch.setattr("WY.core.interactome.is_built", lambda: True)
+    monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
+    n_seeds, n_added = 1451, 177
+    rows = [
+        {"gene": f"S{i:04d}", "rwr_rank": i + 1, "diamond_rank": i + 1,
+         "neighbor_rank": i + 1, "n_methods": 3, "consensus_score": float(i + 1),
+         "consistent": True, "is_seed": True}
+        for i in range(n_seeds)]
+    for j in range(n_added):
+        rank = n_seeds + j + 1
+        if j % 2:      # 单法:只被 RWR 捞到
+            rows.append({"gene": f"A{j:04d}", "rwr_rank": rank, "diamond_rank": None,
+                         "neighbor_rank": None, "n_methods": 1,
+                         "consensus_score": float(rank), "consistent": False,
+                         "is_seed": False})
+        else:          # 三法:共识分略高于秩,保证新增基因按 j 递增排在种子之后
+            rows.append({"gene": f"A{j:04d}", "rwr_rank": rank, "diamond_rank": rank + 1,
+                         "neighbor_rank": rank, "n_methods": 3,
+                         "consensus_score": float(rank) + 1 / 3, "consistent": True,
+                         "is_seed": False})
+    df = pd.DataFrame(rows).sort_values("consensus_score").reset_index(drop=True)
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets",
+                        lambda *a, **k: {"schema": "consensus.v1", "ok": True, "error": None,
+                                         "modules": {"rwr": [], "diamond": [], "neighbor": []},
+                                         "module_sizes": {"rwr": n_seeds + 100,
+                                                          "diamond": n_seeds + 100,
+                                                          "neighbor": n_seeds + 100},
+                                         "consensus": df,
+                                         "coverage": {"seeds_in_lcc": n_seeds,
+                                                      "seeds_total": n_seeds,
+                                                      "seeds_out_of_lcc": []},
+                                         "k": 2, "k_add": 100})
+    r = client.post("/api/modules/consensus",
+                    json={"directory_rel": "consensus_full_data", "prefix": "full",
+                          "mode": "genes", "genes_text": "A,B"})
+    body = _wait_job(client, r.json()["job_id"])["result"]
+    got = body["rows"]
+    assert len(got) == n_seeds + n_added                       # 一行不少
+    assert got[0]["gene"] == "S0000" and got[0]["is_seed"] is True
+    assert [x["gene"] for x in got[n_seeds:]] == [f"A{j:04d}" for j in range(n_added)]
+    assert got[n_seeds + 1]["diamond_rank"] is None            # 单法基因的空秩 → null
+    n_cons_added = sum(1 for j in range(n_added) if not j % 2)
+    assert body["added_total"] == n_added
+    assert body["consistent_added"] == n_cons_added
+    assert body["consistent_genes"] == n_seeds + n_cons_added
 
 
 

@@ -832,9 +832,10 @@ def cmd_batch(args) -> int:
 def _setup_modules(p: argparse.ArgumentParser) -> None:
     p.add_argument("--genes", required=True,
                    help="Seed genes (usually disease targets): path to a .txt/.csv, or a comma-separated list")
-    p.add_argument("--top-n", type=int, default=None,
-                   help="Module expansion size N per method, 三方法共用 (default: config "
-                        "MODULE_EXPAND_N, §4.1 定稿 100)")
+    p.add_argument("--add", type=int, default=None, metavar="K",
+                   help="Number of genes each method adds (K); module size = seeds in "
+                        "LCC + K, shared by all three methods (default: config "
+                        "MODULE_EXPAND_K, 100)")
     p.add_argument("--k", type=int, default=None,
                    help="Consensus threshold: methods a gene must belong to to count as "
                         "consistent (default: config CONSENSUS_MIN_METHODS, §4.2 定稿 2)")
@@ -849,12 +850,18 @@ def cmd_modules(args) -> int:
     """疾病模块三方法(RWR/DIAMOnD/近邻扩张)+ Borda 共识 + 置换检验显著性
     (模块C §4.2/§4.4),落盘 consensus.csv / modules.csv / significance.csv(可选)
     / summary.json。种子与互作组 LCC 取交集,交集外基因进 summary 计数不静默丢
-    (陷阱#3)。背景互作组未构建时警告并跳过,CLI 绝不自动触发下载(同 proximity/rwr)。"""
+    (陷阱#3)。扩张规模口径为"新增数 K"(--add):每个方法新增 K 个基因,模块规模
+    = 落在 LCC 的种子数 + K,与种子集大小无关(2026-12-13 由模块总规模 N 改来,
+    N 口径下靶点数 ≥ N 即零扩张;台账 B16)。背景互作组未构建时警告并跳过,CLI
+    绝不自动触发下载(同 proximity/rwr)。"""
     out_dir = _resolve_out_dir(args.out)
     if out_dir is None:
         return 1
     if args.n_perms is not None and args.n_perms < 0:
         _warn("--n-perms must be >= 0 (0 = skip significance)")
+        return 1
+    if args.add is not None and args.add < 1:
+        _warn("--add must be >= 1 (number of genes each method adds)")
         return 1
     seeds = _read_genes(args.genes)
     if not seeds:
@@ -865,19 +872,22 @@ def cmd_modules(args) -> int:
               "tools/build_interactome.py, then rerun")
         return 1
     t0 = time.monotonic()
-    from WY.core.disease_modules import (consensus_targets, export_consensus_csv,
-                                         module_significance)
+    from WY.core.disease_modules import (_module_k, consensus_targets,
+                                         export_consensus_csv, module_significance)
     from WY.core.network_algorithms import _lcc_context
 
-    print(f"[modules] {len(seeds)} seed genes, N="
-          f"{'default' if args.top_n is None else args.top_n}, "
+    # 默认值走 config 与方案定稿值的一致性校验(同 core),快照记有效值
+    k_add = int(_module_k(args.add))
+    print(f"[modules] {len(seeds)} seed genes, K={k_add} (genes added per method), "
           f"k={'default' if args.k is None else args.k}, "
           f"n_perms={'default' if args.n_perms is None else args.n_perms}, "
           f"output directory: {out_dir}")
     ctx = _lcc_context("Human")
-    res = consensus_targets(ctx, seeds, n=args.top_n, k=args.k)
+    res = consensus_targets(ctx, seeds, k_add=k_add, k=args.k)
     if not res.get("ok"):
         _warn(f"consensus failed: {res.get('error') or 'unknown error'}")
+        if res.get("error") == "k_add_unavailable":
+            _warn(f"  fewer genes available to add than K={k_add}; lower --add")
         return 1
 
     written: list[str] = []
@@ -897,7 +907,7 @@ def cmd_modules(args) -> int:
     sig = None
     perms = args.n_perms if args.n_perms is not None else None
     if perms is None or perms > 0:  # 默认跑置换检验(--n-perms 0 显式跳过)
-        sig = module_significance(ctx, seeds, n=args.top_n, n_perms=args.n_perms)
+        sig = module_significance(ctx, seeds, k_add=k_add, n_perms=args.n_perms)
         sig_rows = [{"method": m, **v} for m, v in sig["methods"].items()]
         sig_path = _save_csv(pd.DataFrame(sig_rows),
                              os.path.join(out_dir, "significance.csv"))
@@ -907,19 +917,26 @@ def cmd_modules(args) -> int:
                        for m, v in sig["methods"].items()}
 
     cov = res.get("coverage") or {}
+    cons_df = res["consensus"]
+    is_cons = cons_df["consistent"].astype(bool)
+    is_seed = cons_df["is_seed"].astype(bool)
     summary = {
         "command": "modules",
         "schema": res.get("schema"),
         "seeds_total": len(seeds),
         "seeds_out_of_lcc": cov.get("seeds_out_of_lcc", []),
         "seeds_in_lcc": cov.get("seeds_in_lcc"),
-        # 参数快照(纪律:当次生效值如实入账;k/n_perms 取有效值,None=配置默认)
-        "params": {"n": (sig.get("n") if sig is not None else args.top_n),
+        # 参数快照(纪律:当次生效值如实入账;k_add/k 取有效值,n_perms None=未跑)
+        "params": {"k_add": k_add,
                    "k": res.get("k"),
                    "n_perms": (sig.get("n_perms") if sig is not None else None)},
         "module_sizes": res.get("module_sizes"),
         "significance": sig_summary,
-        "consistent_genes": int(res["consensus"]["consistent"].sum()),
+        # 种子被三方法同时捞入、恒为一致:consistent_genes 含种子,
+        # consistent_added 只数新增基因(与网页面板"一致新增"同一个数)
+        "consistent_genes": int(is_cons.sum()),
+        "consistent_added": int((is_cons & ~is_seed).sum()),
+        "added_total": int((~is_seed).sum()),
         # summary.json 自指:files 计入自身(与落盘后的 written 终态一致)
         "files": [os.path.basename(p) for p in written] + ["summary.json"],
         "seconds": round(time.monotonic() - t0, 1),
@@ -928,16 +945,17 @@ def cmd_modules(args) -> int:
     if summary_path:
         written.append(summary_path)
 
-    top = res["consensus"][res["consensus"]["consistent"]]
-    top_genes = top["gene"].head(10).tolist()
+    # 共识表里种子在前(三方法给种子的秩相同),只报一致的新增基因才有信息量
+    top_genes = cons_df.loc[is_cons & ~is_seed, "gene"].head(10).tolist()
     print(f"[modules] seed coverage {cov.get('seeds_in_lcc', '?')}/{len(seeds)} in LCC"
           + (f" ({len(cov.get('seeds_out_of_lcc', []))} outside)" if cov.get("seeds_out_of_lcc") else ""))
     print(f"[modules] sizes: " + ", ".join(f"{m}={n}" for m, n in (res.get("module_sizes") or {}).items())
-          + f", consistent(≥k)={summary['consistent_genes']}")
+          + f", consistent(≥k)={summary['consistent_genes']}"
+          + f" (added {summary['consistent_added']}/{summary['added_total']})")
     if sig_summary:
         print("[modules] significance p: " + ", ".join(f"{m}={v['p']:.4g}" for m, v in sig_summary.items()))
     if top_genes:
-        print(f"[modules] top consensus genes: {', '.join(top_genes)}")
+        print(f"[modules] top consistent added genes: {', '.join(top_genes)}")
     print(f"[modules] done in {summary['seconds']}s: {len(written)} file(s) written"
           + ("".join(f"\n  {p}" for p in written)))
     return 0

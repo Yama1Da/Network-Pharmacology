@@ -231,9 +231,9 @@ def _stub_modules_chain(monkeypatch):
                         lambda species: (["n1", "n2"], {}, None, {}))
     calls = {}
 
-    def fake_consensus(ctx, seeds, n=None, k=None):
+    def fake_consensus(ctx, seeds, n=None, k=None, k_add=None):
         calls["seeds"] = list(seeds)
-        calls["n"], calls["k"] = n, k
+        calls["n"], calls["k_add"], calls["k"] = n, k_add, k
         consensus = pd.DataFrame([
             {"gene": "TP53", "rwr_rank": 1, "diamond_rank": 1, "neighbor_rank": 2,
              "n_methods": 3, "consensus_score": 4.0 / 3, "consistent": True,
@@ -254,9 +254,10 @@ def _stub_modules_chain(monkeypatch):
                 "coverage": {"seeds_in_lcc": 2, "seeds_out_of_lcc": ["NOT_A_GENE"]},
                 "k": 2}
 
-    def fake_sig(ctx, seeds, n=None, n_perms=None, null_seed=None):
-        calls["n_perms"] = n_perms
-        return {"schema": "consensus.v1", "n": n or 100, "n_perms": n_perms or 200,
+    def fake_sig(ctx, seeds, n=None, k_add=None, n_perms=None, null_seed=None):
+        calls["sig_k_add"], calls["n_perms"] = k_add, n_perms
+        return {"schema": "consensus.v1", "n": n or 100, "k_add": k_add,
+                "n_perms": n_perms or 200,
                 "methods": {"rwr": {"observed_cohesion": 12, "null_mean": 3.0,
                                     "null_sd": 1.5, "n_perms": n_perms or 200,
                                     "p": 0.01}},
@@ -269,17 +270,19 @@ def _stub_modules_chain(monkeypatch):
 
 def test_modules_consensus_writes_outputs(tmp_path, monkeypatch):
     """modules 子命令:三方法长表 + 共识表 + 显著性 + summary.json;参数快照
-    记有效值(--top-n/--k 显式、n_perms 有效轮数);LCC 外种子进 summary 不静默丢。"""
+    记有效值(--add 显式、n_perms 有效轮数);LCC 外种子进 summary 不静默丢。
+    规模口径为新增数 K(2026-12-13):共识与显著性拿到的都是 k_add,不回落到 n。"""
     calls = _stub_modules_chain(monkeypatch)
     genes_csv = tmp_path / "seeds.csv"
     pd.DataFrame({"approvedSymbol": ["TP53", "EGFR", "NOT_A_GENE"]}
                  ).to_csv(genes_csv, index=False)
     out = tmp_path / "res"
-    rc = cli.main(["modules", "--genes", str(genes_csv), "--top-n", "50",
+    rc = cli.main(["modules", "--genes", str(genes_csv), "--add", "50",
                    "--k", "2", "--n-perms", "30", "--out", str(out)])
     assert rc == 0
     assert calls["seeds"] == ["TP53", "EGFR", "NOT_A_GENE"]
-    assert calls["n"] == 50 and calls["k"] == 2 and calls["n_perms"] == 30
+    assert calls["k_add"] == 50 and calls["n"] is None and calls["k"] == 2
+    assert calls["sig_k_add"] == 50 and calls["n_perms"] == 30
     for name in ("consensus.csv", "modules.csv", "significance.csv", "summary.json"):
         assert (out / name).exists(), name
     mods = pd.read_csv(out / "modules.csv")
@@ -288,24 +291,32 @@ def test_modules_consensus_writes_outputs(tmp_path, monkeypatch):
     cons = pd.read_csv(out / "consensus.csv")
     assert list(cons["gene"]) == ["TP53", "EGFR", "ORF8"]  # 共识序不被导出打乱
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-    assert summary["params"] == {"n": 50, "k": 2, "n_perms": 30}
+    assert summary["params"] == {"k_add": 50, "k": 2, "n_perms": 30}
     assert summary["seeds_out_of_lcc"] == ["NOT_A_GENE"]  # 陷阱#3:不静默丢
     assert summary["seeds_in_lcc"] == 2
+    # 一致计数分两本:含种子的总数(填入下游用)/ 只数新增基因(面板"一致新增"同一个数)
     assert summary["consistent_genes"] == 3
+    assert summary["consistent_added"] == 1 and summary["added_total"] == 1
     assert set(summary["files"]) == {"consensus.csv", "modules.csv",
                                      "significance.csv", "summary.json"}
 
 
 def test_modules_skip_significance_and_failures(tmp_path, monkeypatch):
     """--n-perms 0 显式跳过显著性(不出 significance.csv);空基因表与共识失败
-    稳定令牌退出码 1。"""
+    稳定令牌退出码 1;--add 不传走默认 100,非法值(<1)开跑前就拒绝。"""
     calls = _stub_modules_chain(monkeypatch)
     out = tmp_path / "res0"
     rc = cli.main(["modules", "--genes", "TP53", "--n-perms", "0", "--out", str(out)])
     assert rc == 0 and "n_perms" not in calls  # 显著性整段跳过,fake_sig 不被调
+    assert calls["k_add"] == 100                             # 默认 K = 方案定稿值
     assert not (out / "significance.csv").exists()
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
-    assert summary["significance"] is None and summary["params"]["n_perms"] is None
+    assert summary["significance"] is None and summary["params"] == {
+        "k_add": 100, "k": 2, "n_perms": None}
+
+    assert cli.main(["modules", "--genes", "TP53", "--add", "0",
+                     "--out", str(tmp_path / "k0")]) == 1
+    assert not (tmp_path / "k0" / "summary.json").exists()  # 开跑前拒绝,不落产物
 
     # 空基因表:rc 1
     empty = tmp_path / "empty.txt"
@@ -314,7 +325,7 @@ def test_modules_skip_significance_and_failures(tmp_path, monkeypatch):
     assert rc2 == 1
 
     # 共识失败:稳定令牌(rc 1,detail 进 stderr 警告)
-    def boom(ctx, seeds, n=None, k=None):
+    def boom(ctx, seeds, n=None, k=None, k_add=None):
         return {"schema": "consensus.v1", "ok": False, "error": "rwr_failed",
                 "consensus": None,
                 "modules": {"diamond": [], "neighbor": [], "rwr": []},
@@ -322,6 +333,13 @@ def test_modules_skip_significance_and_failures(tmp_path, monkeypatch):
     monkeypatch.setattr("WY.core.disease_modules.consensus_targets", boom)
     rc3 = cli.main(["modules", "--genes", "TP53", "--out", str(tmp_path / "e2")])
     assert rc3 == 1
+
+    # 可新增基因不足 K:同样的退出码 1,另给一行"调小 --add"的提示
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets",
+                        lambda ctx, seeds, n=None, k=None, k_add=None: {
+                            "ok": False, "error": "k_add_unavailable"})
+    assert cli.main(["modules", "--genes", "TP53", "--out",
+                     str(tmp_path / "e3")]) == 1
 
 
 # ---------- 子命令:analyze / batch ----------

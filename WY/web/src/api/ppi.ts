@@ -94,12 +94,12 @@ export interface ConsensusSig {
 export interface ModulesConsensusResult {
   ok: boolean
   /** 数据侧失败稳定枚举:no_seeds/disease_required/no_disease_targets/
-   * interactome_not_built/rwr_failed——前端映射 i18n */
+   * interactome_not_built/rwr_failed/k_add_unavailable——前端映射 i18n */
   reason?: string
   schema?: string
-  params: { n: number; k: number; n_perms: number | null }
-  /** 退化态:种子入 LCC 数 ≥ N,三方法未扩张,一致子集=种子本身(填入无意义) */
-  degenerate?: boolean
+  /** k_add = 每个方法新增的基因数 K,模块规模 = 落在互作组内的种子数 + K
+   *  (2026-12-13 取代模块总规模 N:N 口径下靶点数 ≥ N 的疾病三方法零扩张) */
+  params: { k_add: number; k: number; n_perms: number | null }
   coverage: {
     seeds_total: number
     seeds_in_lcc: number
@@ -107,10 +107,14 @@ export interface ModulesConsensusResult {
     seeds_out_of_lcc: string[]
   }
   module_sizes: { rwr: number; diamond: number; neighbor: number }
+  /** 一致子集 = 种子 + 一致的新增基因;consistent_genes 是含种子的总数(填入分析输入用) */
   consistent_genes: number
-  /** 一致基因全量清单(填入分析输入按钮用;行表有 _ROWS_CAP 截断,清单没有) */
+  /** 一致子集全量清单 = 种子 + 一致的新增基因(填入分析输入按钮用) */
   consistent_list: string[]
-  rows_total: number
+  /** 新增基因数(三方法新增并集)与其中被 ≥k 种方法捞入的个数 */
+  added_total: number
+  consistent_added: number
+  /** 完整共识表(种子在前、新增基因在后),不截断——界面长度由面板的内部滚动框控制 */
   rows: ConsensusRow[]
   significance: Record<string, ConsensusSig> | null
   files_written: string[]
@@ -180,7 +184,8 @@ export const ppiApi = {
     post('/api/ppi/rerun-gsea', { side, drug, disease, prefix }),
 
   /* 疾病模块多方法一致性(模块C 面板):jobs 异步,产物落运行目录进下载列表;
-   * n_perms 网页默认 0(置换检验全量档留 CLI/基准层,性能红线见 api/modules.py) */
+   * k_add = 每个方法新增的基因数 K;n_perms 网页默认 0(置换检验全量档留 CLI/基准层,
+   * 性能红线见 api/modules.py)。接口不再接受模块总规模 n(传了即 400) */
   modulesConsensus: (body: {
     directory_rel: string
     prefix: string
@@ -188,7 +193,7 @@ export const ppiApi = {
     drug?: string
     disease?: string
     genes_text?: string
-    n?: number | null
+    k_add?: number | null
     k?: number | null
     n_perms?: number | null
   }): Promise<{ job_id: string }> => post('/api/modules/consensus', body),

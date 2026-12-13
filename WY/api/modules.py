@@ -5,6 +5,15 @@ core/disease_modules.py 的三方法 + Borda 共识在网页侧的入口:POST �
 当前分析运行目录({prefix}_consensus_targets.csv / _consensus_methods.csv /
 _consensus_significance.csv),运行目录全量文件机制让它们自动进下载产物列表。
 
+扩张规模口径(2026-12-13 起):参数 k_add = 每个方法新增的基因数 K,模块规模 =
+落在 LCC 的种子数 + K,与种子集大小无关。此前参数 n = 模块总规模(上限 300),
+靶点数 ≥ 300 的疾病三方法零扩张、一致子集即种子本身(本机 20 个疾病缓存里
+16 个踩中,台账 B16);现在传 n 一律 400——旧前端缓存发的请求不被静默改义。
+n 口径只留给 benchmark/consensus_ablation.py(直接走 core,不经本端点)。
+返回完整共识表(种子在前、新增基因在后),不截断行数:界面长度由前端表格的
+内部滚动框控制(2026-12-13 负责人定:此前按 _ROWS_CAP 截断是为了不让页面变长,
+但种子恒排表首,靶点数 ≥ 上限的疾病截断后拿到的全是种子行)。
+
 分层与性能红线:
 - 与主管线 run_ppi_analysis 完全解耦——DIAMOnD 真实图单次扩张分钟级,置换检验
   = perms × 三方法各一次完整扩张,绝不允许进每次分析的主链路;
@@ -27,17 +36,16 @@ from pydantic import BaseModel
 
 from WY import config
 from WY.core import jobs
-from WY.core.disease_modules import CONSENSUS_SCHEMA
+from WY.core.disease_modules import CONSENSUS_SCHEMA, _module_k
 from .common import _df_rows, _resolve_under
 
 router = APIRouter()
 
-# 网页交互场景的参数边界(N 放宽到小实验规模;permutation 上限钉死:DIAMOnD
-# 零分布 = perms × 逐步扩张,真实图分钟级起,200 全量属 CLI/基准层档位)
-_N_MIN, _N_MAX = 10, 300
+# 网页交互场景的参数边界:K = 每个方法新增的基因数,上限钉死 300——DIAMOnD
+# 逐步扩张,单步成本随种子数增长,交互场景要钉死耗时上限;permutation 上限
+# 同旧(零分布 = perms × 逐步扩张,真实图分钟级起,200 全量属 CLI/基准层档位)
+_K_MIN, _K_MAX = 1, 300
 _PERMS_MAX = 200
-# 载荷行数上限(前端展示前 100;完整表始终由 CSV 产物承载)
-_ROWS_CAP = 200
 # 交集外基因清单上限(计数恒为真值,清单截断防载荷膨胀)
 _OUT_OF_LCC_CAP = 30
 
@@ -49,17 +57,16 @@ class ConsensusBody(BaseModel):
     drug: str = ""
     disease: str = ""
     genes_text: str = ""          # genes 模式 query_genes.csv 缺失时的兜底解析源
-    n: int | None = None          # 模块扩张规模 N,None = config.MODULE_EXPAND_N
+    k_add: int | None = None      # 每个方法新增的基因数 K,None = 默认(config.MODULE_EXPAND_K)
+    n: int | None = None          # 已废弃的模块总规模口径(2026-12-13 由 k_add 取代):传了即 400
     k: int | None = None          # 一致性标记 k,None = config.CONSENSUS_MIN_METHODS
     n_perms: int | None = 0       # 置换检验次数,网页默认 0 = 跳过
 
 
-def _consensus_rows(df: pd.DataFrame, limit: int | None = None) -> list[dict]:
-    """consensus 表 → JSON 安全行:秩/共识分的 NaN 显式转 None(Starlette
-    JSONResponse allow_nan=False,NaN 直传会 500;同 retrieve.py r_value→null
-    约定),布尔逐列转 Python 原生类型(防 numpy 标量漏进 JSON)。"""
-    if limit is not None:
-        df = df.head(limit)
+def _consensus_rows(df: pd.DataFrame) -> list[dict]:
+    """consensus 表 → JSON 安全行(完整表,不截断):秩/共识分的 NaN 显式转 None
+    (Starlette JSONResponse allow_nan=False,NaN 直传会 500;同 retrieve.py
+    r_value→null 约定),布尔逐列转 Python 原生类型(防 numpy 标量漏进 JSON)。"""
     out: list[dict] = []
     for rec in df.to_dict(orient="records"):
         def _rank(key: str) -> int | None:
@@ -116,16 +123,28 @@ def _resolve_seeds(body: ConsensusBody) -> list[str]:
     return genes
 
 
+def _diamond_step_progress(done: int, total: int, k_add: int) -> tuple[float, int]:
+    """DIAMOnD 步进回调 → (进度条比例, 已新增数)。回调给的是模块当前大小/目标
+    规模,换算成"已新增 / K":大靶点集疾病种子就占了模块的九成以上,直接用模块
+    大小会让进度条第一步就跳到 90%。两端钳位防越界。"""
+    added = min(max(done - (total - k_add), 0), k_add)
+    return 0.15 + 0.4 * added / k_add, added
+
+
 @router.post("/api/modules/consensus")
 def modules_consensus(body: ConsensusBody) -> dict:
-    """发起三方法一致性任务;前端经 /api/jobs/{job_id} 轮询(结果含 rows 前
-    _ROWS_CAP 行 + coverage + 可选显著性),产物 CSV 落运行目录进下载列表。"""
+    """发起三方法一致性任务;前端经 /api/jobs/{job_id} 轮询(结果含完整共识表
+    rows + coverage + 可选显著性),产物 CSV 落运行目录进下载列表。"""
     if body.mode not in ("names", "genes"):
         raise HTTPException(status_code=400, detail="mode must be names|genes")
     if not body.prefix.strip():
         raise HTTPException(status_code=400, detail="prefix required")
-    if body.n is not None and not (_N_MIN <= body.n <= _N_MAX):
-        raise HTTPException(status_code=400, detail=f"n must be {_N_MIN}..{_N_MAX}")
+    if body.n is not None:
+        # 口径已换:旧前端缓存仍会发 n,不能静默按 K 默认值跑(结果会被误读)
+        raise HTTPException(status_code=400,
+                            detail="n is no longer supported; use k_add (genes added per method)")
+    if body.k_add is not None and not (_K_MIN <= body.k_add <= _K_MAX):
+        raise HTTPException(status_code=400, detail=f"k_add must be {_K_MIN}..{_K_MAX}")
     if body.k is not None and not (1 <= body.k <= 3):
         raise HTTPException(status_code=400, detail="k must be 1..3")
     perms = int(body.n_perms or 0)
@@ -151,15 +170,19 @@ def modules_consensus(body: ConsensusBody) -> dict:
             return {"ok": False, "reason": str(exc)}
         progress(fraction=0.15,
                  text=f"three-method expansion (rwr/diamond/neighbor), seeds={len(seeds)}")
+        # 默认值走 config 与方案定稿值的一致性校验(_plan_or_config,同 core)
+        k_add = int(_module_k(body.k_add))
 
         def _on_step(method: str, done: int, total: int) -> None:
-            # DIAMOnD 逐步扩张是分钟级主力:步进上报让进度条连续爬行(治"死态")
+            # DIAMOnD 逐步扩张是大种子集上的耗时主力:步进上报让进度条连续爬行
+            # (治"死态");换算见 _diamond_step_progress
             if method == "diamond" and total > 0:
-                progress(fraction=0.15 + 0.4 * (min(done, total) / total),
-                         text=f"DIAMOnD expansion {min(done, total)}/{total}")
+                frac, added = _diamond_step_progress(done, total, k_add)
+                progress(fraction=frac, text=f"DIAMOnD expansion {added}/{k_add}")
 
         ctx = _lcc_context("Human")
-        res = consensus_targets(ctx, seeds, n=body.n, k=body.k, step_progress=_on_step)
+        res = consensus_targets(ctx, seeds, k_add=k_add, k=body.k,
+                                step_progress=_on_step)
         if not res.get("ok"):
             return {"ok": False, "reason": res.get("error") or "rwr_failed"}
 
@@ -189,7 +212,7 @@ def modules_consensus(body: ConsensusBody) -> dict:
                 progress(fraction=0.6 + 0.35 * (i / max(perms_total, 1)),
                          text=f"significance: {name} {i}/{perms_total}")
 
-            sig = module_significance(ctx, seeds, n=body.n, n_perms=perms,
+            sig = module_significance(ctx, seeds, k_add=k_add, n_perms=perms,
                                       perm_progress=_on_perm)
             sig_df = pd.DataFrame([{"method": m, **v}
                                    for m, v in sig["methods"].items()])
@@ -206,20 +229,17 @@ def modules_consensus(body: ConsensusBody) -> dict:
         progress(fraction=0.95, text="saving outputs")
         cov = res.get("coverage") or {}
         out_lcc = sorted(set(cov.get("seeds_out_of_lcc") or []))
-        n_eff = (int(sig["n"]) if sig_payload else
-                 (body.n if body.n is not None else int(config.MODULE_EXPAND_N)))
         cons = res["consensus"]
-        consistent_list = sorted(
-            cons.loc[cons["consistent"].astype(bool), "gene"].astype(str))
-        # 退化态(§1.12 陷阱②):种子入 LCC 数已达模块规模 N 时,三方法的扩张余量
-        # 全为 0(module = 种子本身),一致子集没有携带任何输入之外的信息——
-        # 下游「填入」因此是无意义的原样回倒,前端据此禁用填入按钮并明示原因。
+        is_seed = cons["is_seed"].astype(bool)
+        is_cons = cons["consistent"].astype(bool)
+        # 一致子集 = 种子 + 一致的新增基因:填入分析输入后种子仍在输入里
+        consistent_list = sorted(cons.loc[is_cons, "gene"].astype(str))
+        added = cons.loc[~is_seed]
         in_lcc = int(cov.get("seeds_in_lcc") or 0)
         return {
             "ok": True, "schema": res.get("schema", CONSENSUS_SCHEMA),
-            "params": {"n": n_eff, "k": int(res.get("k") or 2),
+            "params": {"k_add": k_add, "k": int(res.get("k") or 2),
                        "n_perms": perms if perms > 0 else None},
-            "degenerate": bool(in_lcc >= n_eff),
             "coverage": {"seeds_total": int(len(seeds)),
                          "seeds_in_lcc": in_lcc,
                          "seeds_out_of_lcc_count": len(out_lcc),
@@ -227,8 +247,9 @@ def modules_consensus(body: ConsensusBody) -> dict:
             "module_sizes": res.get("module_sizes"),
             "consistent_genes": len(consistent_list),
             "consistent_list": consistent_list,
-            "rows_total": int(len(cons)),
-            "rows": _consensus_rows(cons, _ROWS_CAP),
+            "added_total": int(len(added)),
+            "consistent_added": int(is_cons[~is_seed].sum()),
+            "rows": _consensus_rows(cons),      # 完整表(种子在前),不截断
             "significance": sig_payload,
             "files_written": written,
         }

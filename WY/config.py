@@ -181,7 +181,8 @@ PKDB_DOWNLOAD_WORKERS = 4        # 镜像并发 worker 数(2026-11-17 定稿):�
 # 提案 B 常量组(消费方 core/reachability.py,2026-11-22 负责人定稿合入)。
 # 校验语义(改值前必读):R_REACHABLE_MIN/R_PARTIAL_MIN/FUB_DEFAULT 走
 # reachability._plan_or_config 强校验——与下方注释的方案定稿值不一致直接拒绝
-# (防口径漂移,§0.6);REACH_TIER_WEIGHTS 只校验四档键齐全,数值即标定产出。
+# (防口径漂移,§0.6);REACH_TIER_WEIGHTS 只校验四档键齐全,数值即标定产出;
+# R_SENSITIVITY_BOUNDS 只校验结构(非空、正数、严格递增),数值即方案 §3.2 定稿值。
 
 # 归一化缓存版本号:substance_map/cmax_norm/fub_norm 三件套 Parquet 文件名带它
 # (*_v{N}.parquet,一期 TARGET_FILTER_VERSION 同款逻辑);缺失时 reachability
@@ -202,6 +203,14 @@ PK_NORM_VERSION = 3
 # 另跑报告排序位移,不改本值(§3.2)。
 R_REACHABLE_MIN = 1.0  # R ≥ 此值 → 可达(reachable)
 R_PARTIAL_MIN = 0.1    # 此值 ≤ R < 上档 → 部分可达(partial),再低不可达
+# 边界敏感性对照的备选可达边界(方案 §3.2:另跑 R ≥ 3(75% 占据)与 R ≥ 9
+# (90% 占据)两档,报告排序位移)。只替代可达边界——部分可达边界仍用
+# R_PARTIAL_MIN(方案只给可达档的替代值);主定义路径(compute_reachability
+# 默认)不读本值,消费方 reachability.boundary_sensitivity。
+# 2026-12-13 合入(台账 B9,提案 B 剩余常量)。数值以方案为准:清单与 _tier
+# 注释里残留的"R≥3/≥10"是旧"经验倍数"措辞——方案 2026-11-04 已改为占据
+# 语义(R=3 ⇔ 75%、R=9 ⇔ 90%),不是两个不同的定稿值。
+R_SENSITIVITY_BOUNDS = (3.0, 9.0)
 
 # fub 缺失保守上界(§3.1 第 2 层):缺失按 1.0 处理并打"可能高估"标记列,
 # 绝不允许当 0(除零 inf 静默污染,清单 §1.2-4)。concentration_unbound 直取
@@ -373,6 +382,13 @@ SYNERGY_SEED = 0
 # 协同页靶点集 top-N 截断默认值(页面选择器初始化用;切片在调用方完成,核心不截断;
 # 0 视作"全量"口径由页面自行映射,本常量恒为正整数)
 SYNERGY_TOP_N = 100
+# 协同预测算法版本号(清单 §5.3-1 版本递增纪律,与 PK_NORM_VERSION 同款职责):
+# s_AB/置换/E3 门槛/E1·E6 排序规则等公式或阈值一经改动必须 +1,否则新旧存档
+# 无法区分。每次运行写进 result.json 顶层 synergy_bench_version(方案 §5 参数
+# 快照三件之一;另两件是 inputs.interactome.string_version 与 reachability 单药块
+# 的 pk_norm_version)。协同预测无结果缓存(2026-11-17 定案),本戳只做存档
+# 溯源、不触发任何缓存失效。2026-12-13 合入(台账 B9),初版记 1。
+SYNERGY_BENCH_VERSION = 1
 
 # ======== RWR 靶点优先级排序(依赖背景互作组) ========
 # 重启概率 α:越大游走越远、排序越偏全局,越小越贴近已知靶点;0.7 为常用取值。
@@ -396,6 +412,11 @@ RWR_CACHE_DIR = os.path.join(CACHE_DIR, "rwr")
 # 默认 100 为方案定稿值,disease_modules._plan_or_config 会校验 config 与方案一致,
 # 改值前先改方案(§5.2 标定纪律)。
 MODULE_EXPAND_N = 100
+# 每轮新增数 K(2026-12-13 增):网页面板、CLI modules 与留一法回测的统一口径——
+# 每个方法新增 K 个基因,模块规模 = 落在 LCC 的种子数 + K,与种子集大小无关
+# (N 口径下靶点数 ≥ N 的疾病三方法零扩张,台账 B14/B16)。同受 _plan_or_config
+# 与方案定稿值的一致性校验;N 口径只留给 benchmark/consensus_ablation.py。
+MODULE_EXPAND_K = 100
 # 一致性标记 k:被 ≥k 种方法捞入模块即标记为「一致基因」(§4.2,默认 2);
 # 同受 _plan_or_config 与方案定稿值的一致性校验。
 CONSENSUS_MIN_METHODS = 2
