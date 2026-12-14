@@ -479,7 +479,7 @@
  "web.home.done_disease": "Disease targets",
  "web.home.done_drug": "Drug targets",
  "web.home.enter_title": "Enter analysis",
- "web.home.failed_sources": "(failed sources: {names})",
+ "web.home.failed_sources": "(failed sources: {names} — force-update on the Data Management page, then search again)",
  "web.home.kicker": "NETWORK PHARMACOLOGY",
  "web.home.list_empty": "No targets retrieved on this side.",
  "web.home.ready_hint": "Source and merged caches are ready — the analysis page will pick them up directly.",

@@ -110,7 +110,7 @@ TEXT_WEB_EN = {
     "web.home.done_drug": "Drug targets",
     "web.home.done_disease": "Disease targets",
     "web.home.done_common": "Shared",
-    "web.home.failed_sources": "(failed sources: {names})",
+    "web.home.failed_sources": "(failed sources: {names} — force-update on the Data Management page, then search again)",
     "web.home.venn_alt": "Drug–disease target Venn diagram",
     "web.home.dl_venn": "Venn diagram PNG",
     "web.home.dl_venn_svg": "Venn diagram SVG",

@@ -110,7 +110,7 @@ TEXT_WEB_ZH = {
     "web.home.done_drug": "药物靶点",
     "web.home.done_disease": "疾病靶点",
     "web.home.done_common": "交集",
-    "web.home.failed_sources": "(失败来源:{names})",
+    "web.home.failed_sources": "(失败来源:{names} —— 可到数据管理页强制更新后重新检索)",
     "web.home.venn_alt": "药物-疾病靶点 Venn 图",
     "web.home.dl_venn": "Venn 图 PNG",
     "web.home.dl_venn_svg": "Venn 图 SVG",

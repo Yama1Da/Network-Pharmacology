@@ -479,7 +479,7 @@
  "web.home.done_disease": "疾病靶点",
  "web.home.done_drug": "药物靶点",
  "web.home.enter_title": "进入分析",
- "web.home.failed_sources": "(失败来源:{names})",
+ "web.home.failed_sources": "(失败来源:{names} —— 可到数据管理页强制更新后重新检索)",
  "web.home.kicker": "NETWORK PHARMACOLOGY",
  "web.home.list_empty": "该侧没有检索到靶点。",
  "web.home.ready_hint": "来源与整合缓存已就绪,分析页将直接命中。",
