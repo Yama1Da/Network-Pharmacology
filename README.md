@@ -18,30 +18,43 @@
 - **疾病/药物靶点获取**：接入 DisGeNET、DGIdb、Open Targets、ChEMBL 四个数据源，
   自动整合去重，并过滤非特异性结合蛋白（白蛋白、CYP 代谢酶等）降噪，过滤条件可调。
 - **PPI 网络**：基于 STRING 构建蛋白互作网络（默认 v12.0，设置中可切换数据版本），
-  拓扑分析给出 MCC 核心靶点，支持多种可视化风格。
+  拓扑分析给出 MCC 核心靶点，可选 Louvain 模块检测（附模块富集，默认关闭），
+  支持多种可视化风格。
 - **靶点优先级**：本地缓存 STRING 全网络作背景互作组，支撑邻近度 Z-score 与
-  RWR 全网络排序；数据管理页一键构建，镜像/官方双源自动回退 + 分段并发下载。
-- **富集分析**：GO / KEGG 通路富集，g:Profiler 失败自动切换 Enrichr；双源均带
-  熔断降级与自动恢复，都不可用时页面提示"约 X 分钟后自动重试"。
+  RWR 全网络排序；「背景数据库」页一键构建，镜像/官方双源自动回退 + 分段并发下载。
+- **富集分析**：GO / KEGG 过表达分析，g:Profiler 失败自动切换 Enrichr；双源均带
+  熔断降级与自动恢复，都不可用时页面提示"约 X 分钟后自动重试"。另支持 GSEA
+  排序富集（prerank）：以药物 / 疾病两侧的打分排序基因检验通路整体偏移，
+  基因集取自 Enrichr 本地 GMT（MSigDB Hallmark / KEGG，首次联网下载后离线复用）。
 - **分子对接**：集成 AutoDock Vina，RDKit + Meeko 自动完成配体准备，
-  内置 3D 结果查看与聚焦口袋（虚化周边）展示。
+  内置 3D 结果查看与聚焦口袋（虚化周边）展示；对接结果可收藏，在
+  「收藏的对接结果」页统一管理与整体打包下载。
 - **表达谱与 ML 共识筛选**：检索并下载 GEO 疾病表达数据集，自动完成差异表达
   分析（DEG）后，用 LASSO / Elastic Net / Ridge / SVM-RFE / 随机森林+Boruta /
   XGBoost 六算法交叉筛选，共识打分 + CV-ROC 评估，再与平台排序靶点取交集，
   输出湿实验优先级清单（shortlist）。
-- **网络分离度协同预测（二期）**：输入两药与疾病，Menche 2015 网络分离度
+- **网络分离度协同预测**：输入两药与疾病，Menche 2015 网络分离度
   s_AB 判定两药靶点模块"重叠（同区作用）/分离（互补作用）"，度匹配置换检验
   给出显著性，重叠型/互补型各自分层 Top-K 排序；成对结果附带两药暴露可达性
   分档与高置信标记。
-- **靶点浓度可达性（二期）**：镜像开放药代数据库 PK-DB，归一化后以
+- **靶点浓度可达性**：镜像开放药代数据库 PK-DB，归一化后以
   R = 游离 Cmax ÷ 靶点活性 三档分箱（可达 / 部分可达 / 不可达），
   "暴露量未知"显式标注永不并入不可达；w(R) 分档权重修正靶点优先级排序，
   输出"暴露约束前 vs 后"对比。
-- **疾病模块多算法一致性（二期）**：RWR / DIAMOnD / 近邻度扩张三方法并行
+- **疾病模块多算法一致性**：RWR / DIAMOnD / 近邻度扩张三方法并行
   扩张，Borda 平均秩共识 + "被 ≥k 种方法捞入"一致性标记，各方法与共识
   均附度匹配置换检验显著性；配套留一法回测基准。
+- **后台任务与任务中心**：分钟级长任务（数据源刷新、背景互作组构建等）
+  后台线程执行并可视化进度；悬浮任务中心实时
+  显示进行中 / 待查看数量，完成弹通知，结果保留 10 分钟，点「查看结果」
+  回到对应页面自动回填。
+- **查询历史台账**：双源整合成功过的药物 / 疾病查询名自动入账，分析页、
+  协同页、ML 筛选页输入框下拉复用；可随数据迁移导出导入，按名字合并。
+- **数据迁移**：设置页一键导出 zip（分析产物、对接收藏、GEO 筛选结果、
+  界面设置、查询历史），两段式导入——先解析校验再逐条决策覆盖 / 跳过 /
+  改名；密钥绝不进包。
 - **工程化**：请求级缓存、DisGeNET 本地限流（学术配额内）、富集双源熔断降级、
-  中英双语界面、每日滚动日志、靶点数据管理页面。
+  中英双语界面、每日滚动日志、靶点数据管理页面、主页页脚的本机缓存数据规模实数统计。
 
 ## 环境要求
 
@@ -55,6 +68,9 @@ Python 依赖无需手动安装：启动脚本（Windows 双击 `start_npap.bat`
 - [DisGeNET](https://www.disgenet.org/) API Key：疾病–基因关联数据库，疾病靶点
   来源之一，学术账号免费申请。在网页「设置」页填入即可，保存后自动写入
   `WY/API.env`；不填也能用本项目，仅 DisGeNET 靶点表为空，其余数据源不受影响
+- [NCBI](https://www.ncbi.nlm.nih.gov/account/) API Key（可选）：GEO 检索走
+  E-utilities，无 key 限 3 次/秒，注册免费 key 后 10 次/秒。同样在「设置」页
+  填入即可；不填不影响功能，仅检索慢一档
 
 ## 快速开始
 
@@ -105,13 +121,16 @@ npap --help                 # 详见下方「命令行批量分析（CLI）」�
 
 1. **首页发起分析**：输入药物名与疾病名（默认示例 metformin 与
    Type 2 diabetes mellitus，暂仅支持英文疾病名），点击「开始分析」，
-   程序并发请求四个数据源。
+   程序并发请求四个数据源；跑过的查询名自动入台账，之后在各页输入框
+   下拉直接复用。
 2. **查看靶点概览**：分析完成后展示药物/疾病/交集靶点数与韦恩图，
    展开折叠面板可查看各数据源靶点明细表（按来源数与打分排序）。
-3. **数据管理**：左上角「数据管理」菜单进入，查看、增删或修正抓取到的
-   疾病/药物靶点；同一页面可一键构建背景互作组（邻近度 / RWR 分析的前置）。
-4. **数据网络**：基于整合后的靶点构建 STRING 互作网络（可选多种可视化风格），
-   并执行 GO / KEGG 富集分析。
+3. **靶点信息管理**：顶部「信息来源管理」菜单下的药物 / 疾病靶点信息管理页，
+   查看、增删或修正抓取到的靶点；「背景数据库」页可一键构建背景互作组
+   （邻近度 / RWR 分析的前置）。
+4. **数据网络药理学分析**：基于整合后的靶点构建 STRING 互作网络（可选多种
+   可视化风格与 Louvain 模块检测），执行 GO / KEGG 富集与 GSEA 排序富集，
+   并给出邻近度 / RWR 排序、暴露约束前后对比与疾病模块多方法一致性。
 5. **分子对接**：选择核心靶点进行 AutoDock Vina 对接，在线查看 3D 结合
    构象与聚焦口袋效果。
 6. **表达谱与 ML 共识筛选**（可选）：检索并选定 GEO 数据集（或上传本地
@@ -119,7 +138,8 @@ npap --help                 # 详见下方「命令行批量分析（CLI）」�
    优先级参考。
 7. **日志与设置**：右上角切换中/英文界面并查看运行日志；左下角齿轮调整
    分析参数（如靶点过滤阈值）与 STRING 数据版本——官方发新版后在设置里
-   改版本号并重建背景网络即可，无需更新程序。
+   改版本号并重建背景网络即可，无需更新程序；同一页面还有「数据迁移」
+   板块，一键导出 / 导入全部个人数据。
 
 所有中间结果自动缓存（见 `WY/config.py`）：四个靶点数据库的拉取缓存统一
 60 天（上游发版周期约一季到两年半不等，不漏新版又把配额消耗压到最低），
@@ -139,7 +159,8 @@ cd WY
 source .venv/bin/activate   # Windows: .venv\Scripts\activate（启动脚本已建好环境）
 python cli.py analyze --drug aspirin --disease "colorectal cancer"   # 单对全流程
 python cli.py batch --pairs pairs.csv --out results --resume         # 批量 + 断点续跑
-python cli.py synergy --input pairs.csv --out results                # 协同预测批量（二期）
+python cli.py modules --genes BRCA1,TP53,PTEN --out results          # 疾病模块三方法一致性
+python cli.py synergy --input pairs.csv --out results                # 协同预测批量
 ```
 
 **完整命令手册见独立文档：[documents/CLI_Manual_zh.md](documents/CLI_Manual_zh.md)**
@@ -148,7 +169,7 @@ python cli.py synergy --input pairs.csv --out results                # 协同预
 
 | 文件           | 用途                                                                                      |
 |----------------|-------------------------------------------------------------------------------------------|
-| `WY/API.env`   | 密钥与本机路径（`DisGeNET_API_KEY`、`VINA_DIR`、`OBABEL_DIR`、`CLI_RESULTS_DIR`），不入库 |
+| `WY/API.env`   | 密钥与本机路径（`DisGeNET_API_KEY`、`NCBI_API_KEY`、`VINA_DIR`、`OBABEL_DIR`、`CLI_RESULTS_DIR`），不入库 |
 | `WY/config.py` | 数据源地址、限流/重试、熔断冷却阶梯、缓存 TTL、靶点过滤阈值、STRING 版本与下载并发        |
 
 改行为看 `WY/config.py`，填密钥看 `WY/API.env`。
@@ -184,18 +205,25 @@ WY/
 ├── API.env                 # 密钥与本机路径（不入库；设置页首次保存后自动生成）
 ├── core/                   # 领域与编排层，不依赖任何 UI 框架
 │   ├── targets / sources / chembl / dgidb / disgenet / opentargets
-│   │                       #   四数据源抓取与靶点整合降噪
-│   ├── ppi / enrichment    #   STRING 网络、GO/KEGG 富集（双源熔断）
+│   │                       #   四数据源抓取与靶点整合降噪、查询历史台账
+│   ├── ppi / enrichment / enrichment_gsea / disease_modules
+│   │                       #   STRING 网络、GO/KEGG 富集（双源熔断）、GSEA、疾病模块
 │   ├── interactome / network_algorithms    #   背景互作组、邻近度 / RWR
-│   ├── docking / docking_session           #   AutoDock Vina 对接
+│   ├── docking / docking_session / docking_3d / docking_interactions
+│   │                       #   AutoDock Vina 对接、3D 视图、相互作用分析
 │   ├── geo / expression / ml_screening / ml_pipeline / ml_results
 │   │                       #   GEO 表达谱 + ML 共识筛选
-│   ├── management / jobs / analysis / files  #  数据管理编排、后台任务、结果文件
+│   ├── synergy / pk_mirror / reachability / reach_compare
+│   │                       #   分离度协同预测、PK-DB 镜像、暴露可达性及前后对比
+│   ├── management / jobs / analysis / files / transfer / query_history
+│   │                       #  数据管理编排、后台任务、结果文件、数据迁移
 │   └── http_client / caching / logging_setup / text_utils  # 基础设施
 ├── web/                    # TS + Vue 3 前端源码（Vite 构建，产物 dist/ 由 api/ 托管）
 ├── i18n/                   # 中英文案词典与取词 API
-├── tools/                  # 独立工具：build_interactome / geo_ml_screen / net_block / export_i18n_json
-├── benchmark/              # 基准验证：LIT-PCBA / 跨数据集稳健性 / ML 规模 / 恢复性
+├── tools/                  # 独立工具：build_interactome / geo_ml_screen / net_block /
+│                           #   export_i18n_json / build_pancancer_module / dailymed_curate
+├── benchmark/              # 基准验证：LIT-PCBA / DrugComb / 疾病模块留一法 / 可达性标定 /
+│                           #   shortlist 疾病相关性 / ML 规模与消融 / 跨数据集稳健性 / 恢复性
 └── Static/                 # 运行时产生的缓存与分析结果
 ```
 
@@ -219,9 +247,10 @@ pytest -p WY.tools.net_block      # 封网审计：拦截非回环连接，证�
 - 外部数据源（DGIdb / DisGeNET / ChEMBL / Open Targets / STRING / g:Profiler /
   Enrichr / GEO）一律打桩，写盘由 `tests/conftest.py` 沙箱接管：不消耗 API
   配额、不触碰真实 `Static/` 缓存。
-- 背景互作组构建：优先在数据管理页点「一键构建」，或运行
+- 背景互作组构建：优先在「背景数据库」页点「一键构建」，或运行
   `WY/tools/build_interactome.py`。
-- 分子对接基准验证：`WY/benchmark/lit_pcba_benchmark.py`（其余基准脚本同目录）。
+- 基准验证脚本集中在 `WY/benchmark/`：分子对接（LIT-PCBA）、协同预测
+  （DrugComb）、疾病模块（留一法）、可达性标定等。
 
 ## 免责声明
 
