@@ -52,14 +52,13 @@ This project incorporates the following third-party open-source components.
 ### CCLE (Cancer Cell Line Encyclopedia, via DepMap Portal)
 - **License**: CC BY 4.0
 - **Usage**: cell-line to cancer-type lineage mapping for the DrugComb synergy
-  benchmark (phase-2 §2.3, decision B5: CCLE single-source primary matching).
+  benchmark (CCLE single-source primary matching).
   Unmapped combinations are NOT dropped — they are reported under the
   pan-cancer control module stratum.
 - **Source**: https://depmap.org/portal/
 
 ### DrugComb
-- **License**: academic use with citation requirement (terms recorded during the
-  phase-2 G1 preflight per plan §2.3)
+- **License**: academic use with citation requirement 
 - **Usage**: gold-standard drug-combination labels (ZIP ≥ +10 / ≤ −10, majority
   vote across cell lines) for the synergy-recall benchmark.
 - **Citation**: Liu H, et al. DrugComb: an integrative cancer drug combination
@@ -71,7 +70,7 @@ This project incorporates the following third-party open-source components.
 - **License**: CC0
 - **Usage**: literature-mined cancer driver/oncogene/tumor-suppressor genes,
   unioned with Open Targets cancer targets (CC BY 4.0) to build the pan-cancer
-  control gene set (phase-2 §1.9). A filtered, dated snapshot is kept at
+  control gene set. A filtered, dated snapshot is kept at
   `WY/resources/cancermine_cancer_genes.csv` for traceability.
 - **Source**: Zenodo concept DOI 10.5281/zenodo.1156241
 
