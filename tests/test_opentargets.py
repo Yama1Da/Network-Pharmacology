@@ -90,6 +90,17 @@ def test_unknown_disease_is_empty(monkeypatch):
     assert df.empty and state == "empty"
 
 
+def test_search_network_failure_is_failed(monkeypatch):
+    """疾病搜索请求失败(网络断/None)→ (空表, failed),不得误报成"查无此病"。
+    此前该分支被归为 empty,分析主流程把断网静默成 0 靶点。"""
+    monkeypatch.setattr(ot, "opentargets_post", lambda q, v, **k: None)
+    df, state = ot._get_disease_targets_impl("type 2 diabetes")
+    assert df.empty and state == "failed"
+    # 带状态搜索变体直接可用;无状态包装器对外契约不变(仍返回 None)
+    assert ot._find_disease_id_stated("type 2 diabetes") == (None, "failed")
+    assert ot.find_disease_id("type 2 diabetes") is None
+
+
 def test_disease_query_errors_is_failed(monkeypatch):
     """关联查询带 GraphQL errors → (空表, failed)。"""
     def fake_post(query, _variables, **k):
