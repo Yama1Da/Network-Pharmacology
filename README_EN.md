@@ -248,10 +248,6 @@ For behavior changes see `WY/config.py`; for secrets see `WY/API.env`.
   `--out` > `CLI_RESULTS_DIR` (in `WY/API.env` or a system environment variable of the
   same name) > the `results` folder in the current directory; `--out` still overrides for
   a single run.
-- **Can't download CancerMine's `cancermine_collated.tsv`?** The Zenodo domain suffers
-  DNS pollution in mainland China and is often unreachable, so fetch the file yourself
-  via a relay service / proxy / domestic mirror / hosts-file override to download
-  `cancermine_collated.tsv`.
 
 ## Project Structure
 
