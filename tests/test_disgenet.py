@@ -175,3 +175,26 @@ def test_fetch_first_page_failure_is_empty(monkeypatch):
     monkeypatch.setattr(disgenet, "get_session", lambda: session)
     df = disgenet.fetch_disease_targets_disgenet("type 2 diabetes")
     assert df.empty
+
+
+# ---------- 带状态变体:请求失败(failed)与查无关联(empty)分开上报 ----------
+
+
+def test_stated_first_page_failure_is_failed(monkeypatch):
+    """首页即失败:带状态变体上报 failed(此前失败与查无都返回空表无法区分)。"""
+    monkeypatch.setattr(config, "DisGeNET_API_KEY", "test-key")
+    session = _FakeSession([_FakeResp({"status": "ERROR", "payload": "bad query"})])
+    monkeypatch.setattr(disgenet, "get_session", lambda: session)
+    df, state = disgenet.fetch_disease_targets_disgenet_stated("type 2 diabetes")
+    assert df.empty and state == "failed"
+
+
+def test_stated_no_associations_is_empty(monkeypatch):
+    """抓取成功但查无关联(响应 OK 且空):上报 empty,不误报成网络失败。"""
+    monkeypatch.setattr(config, "DisGeNET_API_KEY", "test-key")
+    monkeypatch.setattr(config, "DISGENET_PAGE_SIZE", 4)
+    monkeypatch.setattr(config, "DISGENET_PAGES", 2)
+    session = _FakeSession([_FakeResp(_page_payload([]))])
+    monkeypatch.setattr(disgenet, "get_session", lambda: session)
+    df, state = disgenet.fetch_disease_targets_disgenet_stated("type 2 diabetes")
+    assert df.empty and state == "empty"
