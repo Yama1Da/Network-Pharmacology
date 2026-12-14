@@ -73,19 +73,32 @@ def _chembl_get(path: str, params: dict, label: str) -> dict | None:
     return resp.json() if resp is not None else None
 
 
-def _find_chembl_id(drug_name: str) -> str | None:
-    """按药物名查找化合物编号:先精确匹配,找不到时改用不区分大小写的模糊搜索。"""
+def _find_chembl_id_stated(drug_name: str) -> tuple[str | None, str]:
+    """按药物名查找化合物编号的带状态变体:返回 (编号或 None, 状态)。
+    先精确匹配,找不到时改用不区分大小写的模糊搜索。
+    状态 "ok"(找到)/"empty"(两步搜索都成功返回但查无此药)/"failed"(搜索请求失败)。
+    请求失败与查无此药必须分开上报:否则断网会被误判成"查无此药",按正常空数据静默放行。"""
     name = drug_name.strip()
     payload = _chembl_get("molecule.json", {"pref_name__iexact": name, "limit": 1},
                           f"ChEMBL molecule search for '{name}'")
-    mols = (payload or {}).get("molecules", [])
+    if payload is None:
+        return None, "failed"
+    mols = payload.get("molecules", [])
     if not mols:
         payload = _chembl_get("molecule.json", {"pref_name__icontains": name, "limit": 1},
                               f"ChEMBL fuzzy molecule search for '{name}'")
-        mols = (payload or {}).get("molecules", [])
+        if payload is None:
+            return None, "failed"
+        mols = payload.get("molecules", [])
     if not mols:
-        return None
-    return mols[0].get("molecule_chembl_id")
+        return None, "empty"
+    return mols[0].get("molecule_chembl_id"), "ok"
+
+
+def _find_chembl_id(drug_name: str) -> str | None:
+    """按药物名查找化合物编号;查无或请求失败返回 None(需区分两种情况时
+    用 _find_chembl_id_stated)。"""
+    return _find_chembl_id_stated(drug_name)[0]
 
 
 def _fetch_all_activities(chembl_id: str) -> list[dict] | None:
@@ -163,8 +176,11 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
                      drug_name, _CACHE_SCHEMA_KEY)
 
     try:
-        chembl_id = _find_chembl_id(drug_name)
-        if not chembl_id:
+        chembl_id, search_status = _find_chembl_id_stated(drug_name)
+        if chembl_id is None:
+            if search_status == "failed":
+                # 搜索请求失败(网络/HTTP):中止并按失败契约上报,不能误报成"查无此药"
+                return _abort_fetch()
             # 查无此药属正常业务情况:返回空表并带上路径(不写文件),
             # 调用方据此区分"没有数据"与"请求失败"
             logging.warning("No ChEMBL molecule found for '%s'", drug_name)

@@ -163,3 +163,19 @@ def test_fetch_abort_on_activity_failure(monkeypatch):
     assert df.empty and csv_path is None
     df2, state = chembl.fetch_drug_targets_refresh("metformin")
     assert df2.empty and state == "failed"
+
+
+def test_fetch_molecule_search_failure_is_abort(monkeypatch):
+    """分子搜索请求失败(断网, payload=None)→ 中止契约 (空表, None),refresh 记 failed。
+    此前该失败与"查无此药"混同返回 (空表, 路径),分析主流程把断网静默成 0 靶点。"""
+    def failing_get(path, params, label):
+        if path == "molecule.json":
+            return None  # 搜索请求失败
+        raise AssertionError(f"unexpected path after search failure: {path}")
+    monkeypatch.setattr(chembl, "_chembl_get", failing_get)
+    df, csv_path = chembl.fetch_drug_targets_chembl("metformin")
+    assert df.empty and csv_path is None
+    assert chembl._find_chembl_id_stated("metformin") == (None, "failed")
+    monkeypatch.setattr(chembl, "set_chembl_cache_ttl", lambda h: None)
+    df2, state = chembl.fetch_drug_targets_refresh("metformin")
+    assert df2.empty and state == "failed"
