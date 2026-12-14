@@ -413,9 +413,9 @@ class TestMergedInput:
                 {"approvedSymbol": "TP53", "assay_type": "F",
                  "pchembl_value": 7.0, **no_std},
             ]), "stub"))
-        monkeypatch.setattr(tg, "fetch_drug_targets_dgidb", lambda name: (
+        monkeypatch.setattr(tg, "fetch_drug_targets_dgidb_stated", lambda name: (
             pd.DataFrame([{"approvedSymbol": "KRAS", "interaction_score": 0.9,
-                           "interaction_pmids": "1"}])))
+                           "interaction_pmids": "1"}]), "ok"))
         merged = tg.get_drug_targets_merged("probeC")
         assert "LMNA" not in set(merged["approvedSymbol"])
         got = rb.load_drug_targets_cache("probeC")
