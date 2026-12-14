@@ -260,10 +260,10 @@ def test_get_drug_targets_merged_writes_current_v7_and_hits_cache(monkeypatch):
         return pd.DataFrame([{
             "approvedSymbol": "TP53", "interaction_score": 0.9,
             "interaction_pmids": "123",
-        }])
+        }]), "ok"
 
     monkeypatch.setattr(tg, "fetch_drug_targets_chembl", fake_chembl)
-    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb", fake_dgidb)
+    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb_stated", fake_dgidb)
     first = tg.get_drug_targets_merged("v6-probe")
     cache = os.path.join(
         config.MERGED_CACHE_DIR,
@@ -278,7 +278,7 @@ def test_get_drug_targets_merged_writes_current_v7_and_hits_cache(monkeypatch):
 
     monkeypatch.setattr(tg, "fetch_drug_targets_chembl", lambda name: (
         (_ for _ in ()).throw(AssertionError("cache miss"))))
-    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb", lambda name: (
+    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb_stated", lambda name: (
         (_ for _ in ()).throw(AssertionError("cache miss"))))
     second = tg.get_drug_targets_merged("v6-probe")
     assert list(second.columns) == list(first.columns)
@@ -318,26 +318,26 @@ def test_concurrent_both_cached_no_network(monkeypatch):
         raise AssertionError("network fetcher called despite merged cache hit")
 
     monkeypatch.setattr(tg, "fetch_drug_targets_chembl", must_not_call)
-    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb", must_not_call)
-    monkeypatch.setattr(tg, "get_disease_targets", must_not_call)
-    monkeypatch.setattr(tg, "fetch_disease_targets_disgenet", must_not_call)
+    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb_stated", must_not_call)
+    monkeypatch.setattr(tg, "get_disease_targets_stated", must_not_call)
+    monkeypatch.setattr(tg, "fetch_disease_targets_disgenet_stated", must_not_call)
     drug_df, disease_df, failed = tg.get_targets_concurrent("drugX", "diseaseX")
     assert failed == []
     assert not drug_df.empty and not disease_df.empty
 
 
 def test_concurrent_failures_semantics(monkeypatch):
-    """四路全挂:失败源列表如实上报(ChEMBL 中止=None 计失败、空密钥 DisGeNET 计失败),
-    两侧仍返回空表而非崩溃,且残缺结果不写 merged 缓存。"""
+    """四路全挂:失败源列表如实上报(ChEMBL 中止契约、线程异常、DisGeNET 空密钥
+    的 failed:no_api_key 状态),两侧仍返回空表而非崩溃,且残缺结果不写 merged 缓存。"""
     monkeypatch.setattr(config, "DisGeNET_API_KEY", "")
     monkeypatch.setattr(tg, "fetch_drug_targets_chembl",
                         lambda name: (pd.DataFrame(), None))       # 请求中止
     def boom(name):
         raise ConnectionError("simulated outage")
-    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb", boom)
-    monkeypatch.setattr(tg, "get_disease_targets", boom)
-    monkeypatch.setattr(tg, "fetch_disease_targets_disgenet",
-                        lambda name, need_rows=None: pd.DataFrame())  # 空密钥空表
+    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb_stated", boom)   # 线程抛异常
+    monkeypatch.setattr(tg, "get_disease_targets_stated", boom)
+    monkeypatch.setattr(tg, "fetch_disease_targets_disgenet_stated",
+                        lambda name, need_rows=None: (pd.DataFrame(), "failed:no_api_key"))
     ticks = []
     drug_df, disease_df, failed = tg.get_targets_concurrent(
         "drugY", "diseaseY", progress_cb=lambda done, total: ticks.append((done, total)))
@@ -350,6 +350,38 @@ def test_concurrent_failures_semantics(monkeypatch):
         f"{config.MERGED_DRUG_PREFIX}{safe_name('drugY')}.csv"))
     # 进度回调至少被调过一次,且最终 done 数达到 total
     assert ticks and len(ticks[-1][0]) == ticks[-1][1] == 4  # done 为已完成的源 key 列表
+
+
+def test_concurrent_partial_failure_skips_merged_cache(monkeypatch):
+    """单源失败、其余成功:失败源如实进 failed 列表,该侧残缺 merged 不落盘
+    (此前 DGIdb 的 failed 状态在编排层被丢弃,残缺表会被永久缓存——本用例守此洞);
+    成功侧照常落盘,结果表本身仍返回供本次分析使用。"""
+    ok_drug = pd.DataFrame([{
+        "approvedSymbol": "TP53", "assay_type": "B", "pchembl_value": 9.0,
+        "standard_type": "IC50", "standard_value": 12.0, "standard_units": "nM",
+    }])
+    ok_ot = pd.DataFrame({"approvedSymbol": ["TP53"], "association_score": [0.9]})
+    ok_disgenet = pd.DataFrame({"approvedSymbol": ["EGFR"], "disgenet_score": [0.5]})
+    monkeypatch.setattr(tg, "fetch_drug_targets_chembl",
+                        lambda name: (ok_drug, "cached.csv"))     # 有路径=成功
+    monkeypatch.setattr(tg, "fetch_drug_targets_dgidb_stated",
+                        lambda name: (pd.DataFrame(), "failed"))  # 断网失败
+    monkeypatch.setattr(tg, "get_disease_targets_stated",
+                        lambda name, need_rows=None: (ok_ot, "ok"))
+    monkeypatch.setattr(tg, "fetch_disease_targets_disgenet_stated",
+                        lambda name, need_rows=None: (ok_disgenet, "empty"))
+    drug_df, disease_df, failed = tg.get_targets_concurrent("drugZ", "diseaseZ")
+    assert failed == ["dgidb"]
+    # 药物侧残缺(缺 DGIdb 一路)不落盘;疾病侧双源成功照常落盘
+    assert not os.path.exists(os.path.join(
+        config.MERGED_CACHE_DIR,
+        f"{config.MERGED_DRUG_PREFIX}{safe_name('drugZ')}.csv"))
+    assert os.path.exists(os.path.join(
+        config.MERGED_CACHE_DIR,
+        f"{config.MERGED_DISEASE_PREFIX}{safe_name('diseaseZ')}.csv"))
+    # 结果表本身仍返回(失败源按空表参与)
+    assert list(drug_df["approvedSymbol"]) == ["TP53"]
+    assert set(disease_df["approvedSymbol"]) == {"TP53", "EGFR"}
 
 
 def test_invalidate_merged_removes_only_target(tmp_path):
