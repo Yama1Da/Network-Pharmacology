@@ -15,7 +15,7 @@ export function clampScale(v: unknown): number {
   return Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(n * 100) / 100))
 }
 
-/** 吸附到步长栅格(旧档位 0.85/1.25 等不在 10% 栅格上的值就近取整),并清掉浮点尾数 */
+/** 吸附到步长栅格(0.85/1.25 等不在 10% 栅格上的值就近取整),并清掉浮点尾数 */
 export function snapScale(v: unknown): number {
   const c = clampScale(v)
   return Math.round((Math.round(c / FONT_SCALE_STEP) * FONT_SCALE_STEP) * 100) / 100

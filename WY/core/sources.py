@@ -1,6 +1,5 @@
 """药物/疾病靶点来源管理的数据源规格(唯一定义点)。
 
-原先在两个 Streamlit 管理页文件里各自定义 _SPEC,TS 前端阶段下沉到 core:
 管理页与 API 层共用同一份 spec,改来源清单/目录只改这里。
 抓取器本体在各数据源模块(opentargets/disgenet/chembl/dgidb 的 fetch_*_refresh),
 更新编排(单文件/批量/进度)在 core.management。
@@ -63,7 +62,7 @@ def disease_spec() -> dict:
 
 def file_path(filename: str, spec: dict) -> str:
     """整合前缀的文件位于 merged 目录,其余位于来源缓存目录
-    (原 core.management._mgmt_file_path,升为公开:API 层同样需要按 spec 解析路径)。
+    (API 层同样需要按 spec 解析路径)。
     旧过滤版本的整合缓存(merged_*_v<旧>_ 前缀,TARGET_FILTER_VERSION 升版遗留)
     同样按 merged 目录解析:它们实际就存放在那里,若按来源目录解析会变成
     "列表看得见、size 显示 0 B、删不掉"的僵尸条目。来源文件名不含 merged_ 前缀,不冲突。"""
@@ -72,6 +71,17 @@ def file_path(filename: str, spec: dict) -> str:
     if filename.startswith(spec["merged_prefix"]) or filename.startswith("merged_"):
         return os.path.join(spec["merged_dir"], filename)
     return os.path.join(spec["cache_dir"], filename)
+
+
+def merged_status(filename: str, spec: dict) -> str | None:
+    """整合缓存版本状态:非 merged → None;当前过滤版本 → current;旧版 → legacy。
+
+    前端据此把当前/旧版都纳入 merged 开关，并在行内显示不同标记。旧版仍可
+    打包/删除，但不能单文件刷新——单文件刷新只对当前版本前缀有定义。
+    """
+    if not filename.startswith("merged_"):
+        return None
+    return "current" if filename.startswith(spec["merged_prefix"]) else "legacy"
 
 
 def cache_file_hosts(filename: str, spec: dict) -> tuple[str, ...]:

@@ -1,7 +1,9 @@
-"""PPI 分析(阶段 3a:Data_Network 页)。"""
+"""PPI 分析(Data_Network 页)。"""
 
 from fastapi import APIRouter
 import os
+import threading
+import time
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -17,6 +19,13 @@ router = APIRouter()
 # 产物直出:分析的全部图表/表格由 run_ppi_analysis 经 save_ppi_results 落盘到
 # downloads/<prefix>_data/,本层只做序列化与文件伺服,不重绘任何图。
 # 交互区重跑(模块/GSEA)是无状态的:从落盘的 nodes/edges CSV 重建图,与网页展示一致。
+
+# 最近一次 analyze 的在途登记(同 api/synergy.py 模式):跨页离开任务照跑,
+# 重进页面经 /api/ppi/job 找回进度;ctx 记录分析对象(names 模式的药/病),
+# 供前端把全新默认态的表单采纳回任务上下文。rerun-modules/gsea 短任务不登记。
+_analyze_job_lock = threading.Lock()
+_analyze_job_id: str | None = None
+_analyze_job_ctx: dict = {}
 
 
 class _JobProgress:
@@ -65,6 +74,18 @@ def _serialize_ppi(ppi: dict) -> dict:
 
     artifacts = {k: _rel_downloads(v) for k, v in saved.items()
                  if isinstance(v, str) and k != "directory"}
+
+    # 运行目录全量文件清单:下载区按真实文件名逐文件列出,新产物不漏列。
+    # analysis_meta.json 是内部元数据(药病名/基因清单/参数,供 ML 页发现),
+    # 不对用户下载,剔除。
+    run_files: list[dict] = []
+    run_dir = saved.get("directory", "")
+    if run_dir and os.path.isdir(run_dir):
+        for name in sorted(os.listdir(run_dir)):
+            full = os.path.join(run_dir, name)
+            if name == "analysis_meta.json" or not os.path.isfile(full):
+                continue
+            run_files.append({"name": name, "rel": _rel_downloads(full)})
 
     views = ["interactive", "static"]
     if ppi.get("string_fig") is not None:
@@ -122,6 +143,11 @@ def _serialize_ppi(ppi: dict) -> dict:
         "proximity": ppi.get("proximity"),
         "rwr": rwr,
         "modules": modules_out,
+        # 可达性对比图摘要:{gate, judged, total} | null(过门槛时另有 artifacts
+        # 里的 reach_compare_png;低于门槛前端显示结论行)
+        "reach_compare": ppi.get("reach_compare"),
+        # 运行目录全量文件清单(除 analysis_meta.json)
+        "files": run_files,
     }
 
 
@@ -153,7 +179,32 @@ def ppi_analyze(body: AnalyzeBody) -> dict:
             progress=_JobProgress(progress))
         return _serialize_ppi(result)
 
-    return {"job_id": jobs.submit(task, f"ppi analyze {body.drug}/{body.disease}")}
+    global _analyze_job_id, _analyze_job_ctx
+    job_id = jobs.submit(task, f"ppi analyze {body.drug}/{body.disease}")
+    with _analyze_job_lock:
+        _analyze_job_id = job_id
+        _analyze_job_ctx = {"mode": body.mode, "drug": body.drug.strip(),
+                            "disease": body.disease.strip()}
+    return {"job_id": job_id}
+
+
+@router.get("/api/ppi/job")
+def ppi_job_status() -> dict:
+    """最近一次 PPI 分析的在途状态(跨页离开任务照跑,页面重进恢复):
+    running 照常吐 job_id;已完成但在回填窗口内(jobs.RESULT_REPLAY_WINDOW_S)也吐,
+    前端 resume 即回填报告;超窗不吐,空表单,报告走分析产物目录。"""
+    with _analyze_job_lock:
+        job_id, ctx = _analyze_job_id, dict(_analyze_job_ctx)
+    if job_id is None:
+        return {"running": False}
+    job = jobs.get(job_id)
+    if job is None:
+        return {"running": False, "job_id": job_id, "status": "unknown"}
+    if job["status"] != "running" \
+            and time.time() - (job.get("finished") or job["created"]) > jobs.RESULT_REPLAY_WINDOW_S:
+        return {"running": False}
+    return {"running": job["status"] == "running", "job_id": job_id,
+            "status": job["status"], "progress": job["progress"], **ctx}
 
 
 @router.get("/api/artifacts")

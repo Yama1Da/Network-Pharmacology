@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """平台级 benchmark:恢复型验证(Recovery Validation)。
 
-设计(评估报告 §8.2):
+设计:
 - 金标准:Open Targets 的已知药物-疾病适应症对(APPROVAL 级);
 - 防泄漏:构建疾病基因池时,剔除该药物的直接靶点证据,再跑全流程;
 - 考题:平台能否把已知药物(或其靶点)重新排回 RWR/邻近度的前列;
@@ -146,7 +146,7 @@ def main():
 
     # 3) 跑平台 RWR/邻近度 → 得到排名
     # 这里用平台已有的 metformin/T2D 结果(如果药物匹配)或手动跑平台分析
-    # M1 阶段为简化验证,直接用 Open Targets 的疾病靶点做 RWR 种子,
+    # 简化验证:直接用 Open Targets 的疾病靶点做 RWR 种子,
     # 并检查该药靶点在最终排名中的位置
     print("[3/4] 运行平台分析并评估回收 …")
     # 从平台 CLI 调用(或直接导入)—— 此处用 open targets 数据集做 RWR 种子
@@ -173,7 +173,7 @@ def main():
         "known_targets": known_targets, "n_known_targets": len(known_targets),
         "disease_targets_count": len(disease_targets),
         "confirm_indication": bool(matched_ind),
-        "note": "M1 阶段仅完成数据验证;RWR 调用和排名计算待 M2+ 实现",
+        "note": "当前版本仅完成数据验证;RWR 调用和排名计算待后续版本实现",
     }
     with open(os.path.join(out_dir, "recovery_summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=1)

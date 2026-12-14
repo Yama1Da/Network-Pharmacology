@@ -75,7 +75,7 @@ class _FileCircuitBreaker:
 
     def read(self) -> dict | None:
         """读熔断标记，返回 {"failed_at", "stage"}；无标记或损坏返回 None（损坏按未熔断处理，
-        不会因坏文件永久禁用数据源）。兼容旧版"纯时间戳"标记（仅 g:Profiler 有），视作第 1 档。"""
+        不会因坏文件永久禁用数据源）。兼容旧格式的"纯时间戳"标记（仅 g:Profiler 有），视作第 1 档。"""
         path = self._file()
         if not os.path.exists(path):
             return None
@@ -90,7 +90,7 @@ class _FileCircuitBreaker:
             return {"failed_at": float(data["failed_at"]),
                     "stage": max(1, int(data.get("stage", 1)))}
         except Exception:
-            try:  # 旧版格式：文件里只有失败时刻的 Unix 时间戳
+            try:  # 旧格式标记：文件里只有失败时刻的 Unix 时间戳
                 return {"failed_at": float(raw), "stage": 1}
             except Exception:
                 return None

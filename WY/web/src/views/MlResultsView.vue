@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** ML 结果管理(阶段 3c,ML_Results_Information 的 TS 迁移,独立页面):
+/** ML 结果管理(独立页面):
  * 全部 ML run 清单(双根同扫:GEOresult + results/mlscreen)· 关键词筛选 ·
  * 勾选删除(两段确认)· ZIP 下载 · keep-N 清理。数据层在 core.ml_results。 */
 import { computed, onMounted, ref } from 'vue'
@@ -17,8 +17,6 @@ const runs = ref<MlRunRow[]>([])
 const runsLoaded = ref(false)
 const runsQuery = ref('')
 const { notice, flash } = useNotice(4200)
-const { page: runsPage, paged: runsPaged, nPages: runsNPages, goto: runsGoto } =
-  usePager<MlRunRow>(() => runsFiltered.value)
 const { selected: runsSel, toggle: runsToggle, allSelected: runsAllSelected,
         toggleAll: runsToggleAll, retain: runsRetain } = useSelection(
   () => runs.value.map((r) => r.name))
@@ -48,6 +46,11 @@ const runsFiltered = computed(() => {
     String(r.gse ?? '').toLowerCase().includes(q) ||
     String(r.source ?? '').toLowerCase().includes(q))
 })
+
+/* 分页:必须在 runsFiltered 声明之后调用——usePager 内部 watch(nPages) 首轮
+ * 求值 getter,前置引用撞 TDZ(同 SourcesView)。 */
+const { page: runsPage, paged: runsPaged, nPages: runsNPages, goto: runsGoto } =
+  usePager<MlRunRow>(() => runsFiltered.value)
 function runsPaths(names: Iterable<string>): string[] {
   return [...names].map((n) => runs.value.find((r) => r.name === n)?.path ?? '').filter(Boolean)
 }

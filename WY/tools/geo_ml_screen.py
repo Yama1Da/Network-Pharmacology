@@ -1,4 +1,4 @@
-"""GEO 表达谱与 ML 共识筛选的命令行入口(实施方案 §6,仿 lit_pcba_benchmark.py 先例)。
+"""GEO 表达谱与 ML 共识筛选的命令行入口。
 
 M1:geo(数据集检索)/ deg(下载→解析→分组→预处理→DEG)两个子命令;
 M2:screen 子命令(在 deg 产物之上叠加六算法共识与 shortlist)。
@@ -10,10 +10,10 @@ M2:screen 子命令(在 deg 产物之上叠加六算法共识与 shortlist)。
     python tools/geo_ml_screen.py screen --gse GSE63067 --case-pattern "steatosis" --control-pattern "healthy"
         --ranked-csv "path/to/rwr_output.csv" --top-k 20
     python tools/geo_ml_screen.py screen --expr expr.csv --labels labels.csv --case-label disease
-        # 自备数据直跑(方案 §6,不经 GEO):expr.csv 首列为基因符号,样本轴自动识别;
+        # 自备数据直跑(不经 GEO):expr.csv 首列为基因符号,样本轴自动识别;
         # labels 两列(样本ID, 分组),分组写法宽松(disease/control、case/ctrl、1/0)
     python tools/geo_ml_screen.py screen --gse GSE239512 --counts --case-pattern "PA" --control-pattern "CTL"
-        # RNA-seq 模式(二期):从补充文件取 raw counts 走 DESeq2;
+        # RNA-seq 模式:从补充文件取 raw counts 走 DESeq2;
         # case/control 正则匹配 counts 的样本列名(如 PA*/CTL*)
 """
 
@@ -115,7 +115,7 @@ def cmd_deg(args) -> int:
 def cmd_screen(args) -> int:
     """M2 全链:获取→分组→预处理→(映射)→DEG→预过滤→六算法共识→shortlist→落盘。
 
-    流程本体在 core/ml_pipeline.run_screen_chain(CLI 与 M4 页面共用,方案 §M4
+    流程本体在 core/ml_pipeline.run_screen_chain(CLI 与 ML 筛选页共用,
     "页面不新增能力、只换交互形态");本函数只做参数收集与进度打印。
     """
     from WY.core.ml_pipeline import STAGES, run_screen_chain
@@ -179,7 +179,7 @@ def main() -> int:
                        help="--expr 模式:分组列中代表病例组的值"
                             "(缺省按 1/case/disease/treated/patient 推断,推断不了报错)")
     p_scr.add_argument("--counts", action="store_true",
-                       help="RNA-seq 模式(二期):强制从 suppl 补充文件取 raw counts 走 "
+                       help="RNA-seq 模式:强制从 suppl 补充文件取 raw counts 走 "
                             "DESeq2;series matrix 为空/不可解析时本来就会自动回退,"
                             "此参数用于 series matrix 存在但想直接用 counts 的场景;"
                             "case/control 正则此时匹配 counts 的样本列名")

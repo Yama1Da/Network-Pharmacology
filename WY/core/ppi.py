@@ -296,8 +296,9 @@ def build_main_figures(graph, metrics_df, edges_df, hub_method: str, mcc_map: di
         except Exception:
             logging.exception("MCC computation failed — core target figure skipped")
     hub_df = metrics_df[metrics_df["is_hub"]]  # 默认值:MCC 失败时 hub 表不带 mcc 列
-    if mcc_map:
-        metrics_df["mcc"] = metrics_df["gene"].map(mcc_map)
+    if mcc_map and "mcc" not in metrics_df.columns:
+        # 兜底补列(正常流程 build_ppi_stack 已补):fillna 0.0 与栈内补列规则一致
+        metrics_df["mcc"] = metrics_df["gene"].map(mcc_map).fillna(0.0)
         hub_df = metrics_df[metrics_df["is_hub"]]  # 重取让 Hub 表带上 mcc 列
     core_fig = None
     core_genes: list[str] = []
@@ -313,36 +314,43 @@ def build_main_figures(graph, metrics_df, edges_df, hub_method: str, mcc_map: di
 
 
 def base_disease_of(name: str) -> str:
-    """剥掉历史实验变体后缀得到干净疾病名(rwrNN,不区分大小写)。
+    """剥掉实验变体后缀得到干净疾病名(rwrNN,不区分大小写)。
 
-    旧分析曾把 RWR 参数变体标签拼进疾病名输入框以隔离结果目录
-    (如 "gastric cancer rwr72"),下拉选疾病/检索 GEO 时应使用剥掉后缀的
-    干净名,变体差异只体现在结果目录与其中的排序 CSV 上。
+    部分疾病名/结果目录带 RWR 参数变体标签(如 "gastric cancer rwr72"),
+    下拉选疾病/检索 GEO 时应使用剥掉后缀的干净名,变体差异只体现在
+    结果目录与其中的排序 CSV 上。
     """
     import re
     return re.sub(r"\s*rwr\s*\d+\s*$", "", str(name), flags=re.IGNORECASE).strip()
+
+
+def _ppi_results_dir() -> str:
+    """PPI 运行目录聚合根:DOWNLOADS_DIR/ppi-results/。顶层 <prefix>_data
+    由启动迁移器(core.files.migrate_results_layout)移入此处。"""
+    from WY import config
+
+    return os.path.join(config.DOWNLOADS_DIR, "ppi-results")
 
 
 def list_analyzed_pairs() -> list[dict]:
     """列出本机已跑过的 PPI 分析(即 App 页面分析过的药病对),目录名倒序。
 
     数据源:downloads 下各 <prefix>_data/analysis_meta.json 的 drug/disease 键
-    (2026-10 起的分析必带,精确);更早的旧结果无此二键,退回从目录名前缀反解
+    (有则精确);无此二键的旧结果退回从目录名前缀反解
     —— prefix 由 f"{drug}_{disease}" 经 re.sub 把非单词字符压成 _ 而来,反解为
     best-effort:首个 _ 前作药名、其余作病名、_ 还原为空格。"manual" 目录是
     手动基因输入模式,无药病对,跳过。
 
     base_disease 为剥掉 rwrNN 变体后缀的干净疾病名(ML 页疾病下拉的选项来源);
     disease 保留原样(含变体后缀,供区分实验批次)。string_version 供排序 CSV
-    发现处展示。供 ML 筛选页构建疾病下拉与排序文件上下文匹配(方案 §M4)。
+    发现处展示。供 ML 筛选页构建疾病下拉与排序文件上下文匹配。
     返回 [{drug, disease, base_disease, string_version, analyzed_at,
            source: "meta"|"prefix", directory}]。
     """
     import json
 
-    from WY import config
     out: list[dict] = []
-    dl = config.DOWNLOADS_DIR
+    dl = _ppi_results_dir()
     if not os.path.isdir(dl):
         return out
     for d in sorted(os.listdir(dl), reverse=True):
@@ -352,7 +360,7 @@ def list_analyzed_pairs() -> list[dict]:
         prefix = d[:-len("_data")]
         if prefix.startswith("manual"):
             # 手动基因桶:目录名是基因列表哈希,没有真实药病语境,不进 ML 页的
-            # 疾病发现与排序候选(曾因表单残留值冒充 metformin/T2DM 被发现过)
+            # 疾病发现与排序候选
             continue
         meta = {}
         meta_path = os.path.join(dpath, "analysis_meta.json")
@@ -399,20 +407,20 @@ def _list_analyzed_unique(key: str) -> list[str]:
 def list_analyzed_diseases() -> list[str]:
     """去重后的已分析疾病清单(剥 rwrNN 后缀的干净名,最近分析在前)。
 
-    供 ML 筛选页的疾病下拉直接使用(方案 §M4)。"""
+    供 ML 筛选页的疾病下拉直接使用。"""
     return _list_analyzed_unique("base_disease")
 
 
 def list_analyzed_drugs() -> list[str]:
     """去重后的已分析药物清单(最近分析在前)。
 
-    供 ML 筛选页排序文件的药物过滤下拉使用(方案 §M4)。"""
+    供 ML 筛选页排序文件的药物过滤下拉使用。"""
     return _list_analyzed_unique("drug")
 
 
 def list_ranked_csv_candidates() -> list[dict]:
     """列出全部已分析药病对下的排序 CSV(*_query_genes.csv,gene/source/rwr_score
-    排序表),供 ML 筛选页勾选进入 shortlist 交集(方案 §M4:按元数据匹配,
+    排序表),供 ML 筛选页勾选进入 shortlist 交集(按元数据匹配,
     不用文件名猜)。
 
     每项 {label, path, drug, base_disease};label = 目录前缀 · 分析时间 ·
@@ -459,18 +467,19 @@ def save_ppi_results(
     """把一次 PPI 分析的全部结果保存到结果目录下的 <prefix>_data 文件夹(prefix 为文件名前缀,如 aspirin_cancer),返回各文件的保存路径(含目录路径)。
     保存前会删除同 prefix 的旧文件夹(含历史结果),同一药物+疾病组合只保留最新一次分析,不会越积越多;节点表含 is_hub 列(算出 MCC 时含 mcc 列),其余为边表、交互式网络、GraphML、静态图(PNG 300 dpi + SVG 矢量)、STRING/Cytoscape 风格网络图及各富集/核心靶点/通路网络图表。
     传入富集结果表/图时才保存对应的富集文件,不传则跳过。
-    传入 drug/disease 时写入 analysis_meta.json,供下游按元数据匹配(方案 §M4,不用文件名猜)。"""
+    传入 drug/disease 时写入 analysis_meta.json,供下游按元数据匹配(不用文件名猜)。"""
     import glob
     import shutil
     import networkx as nx
     from WY import config
 
-    os.makedirs(config.DOWNLOADS_DIR, exist_ok=True)
+    results_root = os.path.join(config.DOWNLOADS_DIR, "ppi-results")
+    os.makedirs(results_root, exist_ok=True)
 
-    for old in glob.glob(os.path.join(config.DOWNLOADS_DIR, f"{prefix}_data*")):
+    for old in glob.glob(os.path.join(results_root, f"{prefix}_data*")):
         if os.path.isdir(old):
             shutil.rmtree(old)
-    subdir = os.path.join(config.DOWNLOADS_DIR, f"{prefix}_data")
+    subdir = os.path.join(results_root, f"{prefix}_data")
     os.makedirs(subdir, exist_ok=True)
 
     # 结果自描述:记录分析时的数据版本与阈值,任何一份旧结果都能说明自己用的
@@ -583,11 +592,17 @@ def save_module_computation(directory: str, prefix: str, computed: dict) -> dict
 
 def read_ppi_dataset(dir_name: str) -> tuple[set[str], set[str]]:
     """读取指定的 PPI 结果目录,返回 HUB 基因集合与富集验证基因集合;
-    对应文件缺失时返回空集合。历史版本产出的 nodes 表可能缺 is_hub/gene 列
-    (downloads 目录跨版本留存),缺列或读不了时按空集合处理,不让调用方崩溃。"""
+    对应文件缺失时返回空集合。downloads 目录跨版本留存,旧结果的 nodes 表
+    可能缺 is_hub/gene 列,缺列或读不了时按空集合处理,不让调用方崩溃。"""
     from WY import config
 
     base = os.path.join(config.DOWNLOADS_DIR, dir_name)
+    if not os.path.isdir(base):
+        # 聚合后运行目录在 ppi-results/ 一层下;对接页来源名校验要求
+        # 纯文件名,聚合对其透明——裸名在此做兼容查找
+        nested = os.path.join(config.DOWNLOADS_DIR, "ppi-results", dir_name)
+        if os.path.isdir(nested):
+            base = nested
     prefix = dir_name[:-5] if dir_name.endswith("_data") else dir_name
     hub: set[str] = set()
     nodes_path = os.path.join(base, f"{prefix}_nodes.csv")

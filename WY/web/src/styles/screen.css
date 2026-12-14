@@ -1,7 +1,7 @@
-/* 全局骨架与共享样式:家族设计语言唯一定义(源自 Front-end-screen-options 极简主义样本)。
+/* 全局骨架与共享样式:家族设计语言唯一定义。
    App.vue 提供 screen 骨架(顶栏/幕布/页脚/呼吸环),各视图只写内容区。 */
 
-/* ---------- 调色板:浅色为基准(值=历史硬编码,逐像素不变);深色=样品「墨黑」。
+/* ---------- 调色板:浅色为基准;深色=样品「墨黑」。
    切换:html[data-theme="dark"](设置页·通用设置·颜色变换,UI_THEME 持久化)。 ---------- */
 :root {
   --c-paper: #fdfdfd;      /* 页面底 */
@@ -105,7 +105,7 @@
   }
 }
 
-/* 环上缓行的黑色微点(36s 一圈,样本同款) */
+/* 环上缓行的黑色微点(36s 一圈) */
 .orbiter {
   position: absolute;
   inset: -2.5px;
@@ -221,7 +221,7 @@
   color: var(--c-ink);
 }
 
-/* ---------- 下拉导航组(点击开合;分组名/条目名复用旧版 popover 词典) ---------- */
+/* ---------- 下拉导航组(点击开合;分组名/条目名走 web.nav.* 词典) ---------- */
 .dd {
   position: relative;
 }
@@ -1087,6 +1087,43 @@ td.warn {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- 可达性标注(主页三表 + 分析页 hub 表共用) ----------
+ * 四档独立配色:可达/部分用强调系,不可达用警示红,暴露未知必须视觉独立
+ * (暗淡斜体——"未知"不得与"不可达"合并)。 */
+.reach-cell {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.reach-reachable {
+  color: var(--c-accent);
+}
+.reach-partial {
+  color: var(--c-accent);
+  opacity: 0.72;
+}
+.reach-unreachable {
+  color: var(--c-danger);
+}
+.reach-unknown {
+  color: var(--c-ink3);
+  font-style: italic;
+}
+.reach-filter {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--c-line);
+  color: var(--c-sub);
+  font-family: inherit;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.reach-filter:focus {
+  outline: none;
+  color: var(--c-ink);
+}
+
 /* ---------- 下载列表(全局:Analysis/Ml 共用)——说明为主、文件名为辅 ---------- */
 .dl-list {
   list-style: none;
@@ -1118,4 +1155,184 @@ td.warn {
   font-size: 10.5px;
   color: var(--c-sub);
   word-break: break-all;
+}
+
+/* ---------- 设置页共享控件(SettingsView 四栏 Settings*Section 共用;
+ * AnalysisView/MlView/SynergyResultPanel 的 .sec 均有各自
+ * scoped 副本,特异性更高不受影响) ---------- */
+.sec {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--c-line-soft);
+}
+.sec-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--c-ink);
+}
+/* 参数网格:标签在上、控件在下(AnalysisView 同款排版) */
+.opt-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px 44px;
+}
+.opt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 150px;
+}
+.opt-label {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--c-ink3);
+}
+.corro-row {
+  margin-top: 16px;
+}
+/* 黑名单标签 */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--c-line);
+  padding: 3px 9px;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--c-ink);
+  font-variant-numeric: tabular-nums;
+}
+button.chip {
+  cursor: pointer;
+  color: var(--c-ink2);
+  transition: color 0.25s ease, border-color 0.25s ease;
+}
+button.chip:hover {
+  color: var(--c-ink);
+  border-color: var(--c-ink);
+}
+.chip-x {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--c-sub);
+  cursor: pointer;
+  transition: color 0.25s ease;
+}
+.chip-x:hover {
+  color: var(--c-danger);
+}
+.add-row {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-top: 14px;
+}
+.add-row .field {
+  width: 200px;
+}
+.state {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--c-ink4);
+}
+.state.on {
+  color: var(--c-ink);
+}
+.ver-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  flex-wrap: wrap;
+}
+/* 字体大小滑动条:发丝线轨道 + 圆形黑滑钮,右侧等宽百分比读数 */
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0 2px;
+  max-width: 380px;
+}
+.range-row input[type="range"] {
+  flex: 1;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 2px;
+  background: var(--c-line);
+  outline: none;
+  cursor: pointer;
+}
+.range-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c-accent);
+  border: none;
+}
+.range-row input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c-accent);
+  border: none;
+}
+.range-row input[type="range"]::-moz-range-track {
+  height: 2px;
+  background: var(--c-line);
+}
+.range-val {
+  flex: none;
+  min-width: 44px;
+  text-align: right;
+  font-size: 12.5px;
+  letter-spacing: 0.06em;
+  color: var(--c-ink);
+  font-variant-numeric: tabular-nums;
+}
+/* 保存按钮右侧的内联结果提示(页面长,顶部 notice 不可见) */
+.save-note {
+  margin-left: 16px;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--c-dim);
+}
+.save-note.fail {
+  color: var(--c-danger);
+}
+
+/* ---------- 折叠区标题(AnalysisView 结果区的 RWR/GSEA/模块/下载四组共用) ---------- */
+.fold {
+  border: none;
+}
+.fold-title {
+  cursor: pointer;
+  list-style: none;
+}
+.fold-title::before {
+  content: '› ';
+  color: var(--c-quiet);
+}
+.fold[open] .fold-title::before {
+  content: '⌄ ';
+}
+
+/* ---------- 分析页结果图(邻近度/网络图/富集等产物图;MlResultPanel 的 ROC 图
+ * 保留 420px 特化 scoped 副本覆盖) ---------- */
+.fig-img {
+  max-width: 100%;
+  margin-top: 12px;
+  border: 1px solid var(--c-line-soft);
 }

@@ -345,7 +345,7 @@ def interactions_near_ligand(receptor_pdb: str, ligand_pdbqt: str) -> list[dict]
 def cif_atom_site_to_pdb(cif_path: str, out_path: str) -> int:
     """把 RCSB mmCIF 的 _atom_site 循环转写成 PDB 定长原子行,返回写出的原子行数。
 
-    供 receptor 兜底下载用:部分条目(如 8VHE)RCSB 不提供旧版 .pdb,只有 mmCIF。
+    供 receptor 兜底下载用:部分条目(如 8VHE)RCSB 不提供 .pdb,只有 mmCIF。
     不走 obabel——它的 mmCIF 读取会把配体/离子混写成 ATOM(污染受体)且丢失
     HETATM 语义;这里按字段逐行转写,ATOM/HETATM、altloc、插入码、链号原样保留,
     坐标列位与原生 PDB 完全一致,下游清洗/盒子推断/相互作用链路无需区分来源。

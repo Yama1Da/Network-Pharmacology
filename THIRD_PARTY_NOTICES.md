@@ -46,3 +46,41 @@ This project incorporates the following third-party open-source components.
 - **License**: Apache-2.0
 - **Usage**: Invoked as a separate executable via `subprocess`; not bundled with this project.
 - **License Text**: https://www.apache.org/licenses/LICENSE-2.0
+
+## External Data Sources
+
+### CCLE (Cancer Cell Line Encyclopedia, via DepMap Portal)
+- **License**: CC BY 4.0
+- **Usage**: cell-line to cancer-type lineage mapping for the DrugComb synergy
+  benchmark (CCLE single-source primary matching).
+  Unmapped combinations are NOT dropped — they are reported under the
+  pan-cancer control module stratum.
+- **Source**: https://depmap.org/portal/
+
+### DrugComb
+- **License**: academic use with citation requirement 
+- **Usage**: gold-standard drug-combination labels (ZIP ≥ +10 / ≤ −10, majority
+  vote across cell lines) for the synergy-recall benchmark.
+- **Citation**: Liu H, et al. DrugComb: an integrative cancer drug combination
+  data portal. Nucleic Acids Res. 2020;48(W1):W174-W181. The exact citation
+  format follows the publisher's current requirement as verified at preflight.
+- **Source**: https://drugcomb.fimm.fi/
+
+### CancerMine
+- **License**: CC0
+- **Usage**: literature-mined cancer driver/oncogene/tumor-suppressor genes,
+  unioned with Open Targets cancer targets (CC BY 4.0) to build the pan-cancer
+  control gene set. A filtered, dated snapshot is kept at
+  `WY/resources/cancermine_cancer_genes.csv` for traceability.
+- **Source**: Zenodo concept DOI 10.5281/zenodo.1156241
+
+## Methodology References (Not Incorporated)
+
+### TCMDATA (YuLab-SMU)
+- **License**: no open-source license file in the upstream repository as of
+  2026-12-09; the upstream README describes the project as open source.
+- **Usage**: workflow-design reference only, for the GEO retrieval and ML
+  consensus screening module (six-algorithm consensus), re-implemented natively
+  in Python with scikit-learn. No TCMDATA code or data is used, bundled, or
+  redistributed with this project.
+- **Source**: https://github.com/YuLab-SMU/TCMDATA

@@ -13,25 +13,26 @@ import sys
 import time
 from datetime import datetime
 
-# 导入统一走 WY 包绝对导入,可见性由可编辑安装(pip install -e .)提供,
-# 全仓不再有 sys.path 补丁(tests/test_architecture.py 守护)。入口:npap / python -m WY.cli。
+# 导入统一走 WY 包绝对导入,可见性由可编辑安装(pip install -e .)提供
+# (tests/test_architecture.py 守护)。入口:npap / python -m WY.cli。
 from WY import i18n
 
-i18n.set_lang_provider(lambda: "en")  # 纪律 1:core 内 t() 输出钉死英文,先于一切 core 调用
+i18n.set_lang_provider(lambda: "en")  # core 内 t() 输出钉死英文,先于一切 core 调用
 
 import pandas as pd
 
 from WY.core import interactome
 from WY.core.caching import load_json_file, save_json_file
-from WY.core.enrichment import (TRUSTED_REASONS, enrichment_retry_hint_minutes,
-                             run_enrichment)
+from WY.core.enrichment import TRUSTED_REASONS, enrichment_retry_hint_minutes
 from WY.core.logging_setup import setup_logging
 from WY.core.network_algorithms import run_proximity_cached, run_rwr_cached
-from WY.core.ppi import (build_ppi_graph, compute_mcc_scores, compute_ppi_metrics,
-                      fetch_string_ppi, mark_hub_genes, pick_top_mcc_genes)
+from WY.core.interactome import InteractomeNotBuiltError
+from WY.core.synergy import (SORT_RULE, SynergyPrecheckError, analyze_pair,
+                          archive_run, mount_reachability, slice_targets_top_n)
 from WY.core.targets import (get_disease_targets_merged, get_drug_targets_merged,
                           get_targets_concurrent, intersect_target_symbols)
-from WY.core.analysis import expand_targets_with_rwr, pair_prefix
+from WY.core.analysis import (build_ppi_stack, expand_targets_with_rwr, pair_prefix,
+                           run_enrichment_step)
 from WY.core.text_utils import safe_name
 from WY import config
 
@@ -98,7 +99,7 @@ def _save_json(data: dict, path: str) -> str | None:
 
 def _read_genes(value: str) -> list[str]:
     """解析基因清单:存在的路径按文件读(.csv 取 gene/approvedSymbol 列,其余按一行一个基因读,
-    # 注释忽略,兼容单行逗号分隔——方案端到端示例直接喂 common_targets.csv);否则按
+    # 注释忽略,兼容单行逗号分隔);否则按
     逗号/分号/空白分隔的字面基因列表解析。结果去重(保序)。"""
     if os.path.isdir(value):
         _warn(f"expected a gene-list file or a literal gene list, but this is a directory: {value}")
@@ -149,7 +150,7 @@ def _warn(msg: str) -> None:
     print(f"WARNING: {msg}", file=sys.stderr)
 
 
-# ======== 共享分析步骤(独立子命令与 run_pair 共用,纪律 6 的测试接缝) ========
+# ======== 共享分析步骤(独立子命令与 run_pair 共用) ========
 
 def _targets_step(drug: str, disease: str | None, out_dir: str,
                   progress_cb=None) -> tuple:
@@ -173,42 +174,30 @@ def _targets_step(drug: str, disease: str | None, out_dir: str,
 
 def _ppi_step(genes: list[str], out_dir: str, label: str | None) -> dict:
     """STRING PPI 网络 → 拓扑指标 → MCC 核心靶点,边表/指标表/核心靶点表落盘。
+    计算统一走 core.analysis.build_ppi_stack(与网页 run_ppi_analysis 同一份),
+    本函数只做 CSV 落盘与 CLI 状态字典。
     返回 dict(ok, detail, edges, metrics, core):ok=核心靶点可用;边表/指标表非空也会写出,
     供失败时排查(基因不被识别、无达标互作等)。"""
-    truncated = len(genes) > config.STRING_QUERY_LIMIT
-    if truncated:
-        genes = genes[:config.STRING_QUERY_LIMIT]
-    edges_df = fetch_string_ppi(
-        genes, species=config.SPECIES_MAP["Human"]["ncbi_taxon"],
-        score=config.PPI_CONFIDENCE, network_type="full", label=label)
+    stack = build_ppi_stack(genes, score=config.PPI_CONFIDENCE, label=label,
+                            hub_top_n=config.HUB_TOP_N, hub_method=config.HUB_METHOD)
+    truncated = stack["truncated"]
+    edges_df = stack["edges_df"]
     if edges_df is None or edges_df.empty:
         return {"ok": False, "truncated": truncated, "written": [], "detail":
                 "STRING returned no interactions (genes unrecognized, or nothing "
                 "above the confidence threshold)", "edges": None, "metrics": None,
                 "core": []}
+    metrics_df = stack["metrics_df"]
+    core_genes = stack["core_genes"]
     written: list[str] = []
     p = _save_csv(edges_df, os.path.join(out_dir, "ppi_edges.csv"))
     if p:
         written.append(p)
 
-    graph = build_ppi_graph(edges_df, genes)
-    metrics_df = compute_ppi_metrics(graph)
-    try:
-        mcc_map = compute_mcc_scores(graph)
-    except Exception:
-        logging.exception("MCC computation failed; core targets skipped")
-        mcc_map = {}
-    if mcc_map and "mcc" not in metrics_df.columns:
-        # hub_method 为 degree 时 mark_hub_genes 不带 mcc 列,提前补上保证指标表完整
-        metrics_df["mcc"] = metrics_df["gene"].map(mcc_map).fillna(0.0)
-    metrics_df = mark_hub_genes(
-        metrics_df, top_n=config.HUB_TOP_N, method=config.HUB_METHOD,
-        mcc_map=mcc_map, small_net_factor=config.HUB_SMALL_NET_FACTOR)
     p = _save_csv(metrics_df, os.path.join(out_dir, "ppi_metrics.csv"))
     if p:
         written.append(p)
 
-    core_genes = pick_top_mcc_genes(metrics_df, mcc_map, config.MCC_TOP_N)
     if core_genes:
         # 核心靶点按 MCC 排名顺序输出完整指标行
         rank = {g: i for i, g in enumerate(core_genes)}
@@ -236,13 +225,11 @@ def _enrichment_step(genes: list[str], out_dir: str, label: str | None,
                      organism: str | None = None, pvalue: float | None = None,
                      sources: tuple | None = None) -> dict:
     """GO/KEGG 富集(g:Profiler 主 + Enrichr 自动降级),结果表落盘。
+    计算统一走 core.analysis.run_enrichment_step(与网页 run_enrichment_task 同一份)。
     状态语义必须区分:no_significant=两源都成功但真无显著项(正常,不算失败);
     both_sources_down / gprofiler_down_no_fallback=服务不可用,结果不可信需冷却后重跑。"""
-    status: dict = {}
-    df, provider = run_enrichment(
-        genes, organism=organism or config.SPECIES_MAP["Human"]["gprofiler"],
-        pvalue=pvalue if pvalue is not None else config.ENRICHMENT_PVALUE,
-        sources=sources, label=label, status=status)
+    df, provider, reason = run_enrichment_step(
+        genes, organism=organism, pvalue=pvalue, sources=sources, label=label)
     if df is not None and not df.empty:
         path = _save_csv(df, os.path.join(out_dir, "enrichment.csv"))
         if path:
@@ -251,7 +238,6 @@ def _enrichment_step(genes: list[str], out_dir: str, label: str | None,
         return {"ok": False, "status": "failed", "reason": "write_locked", "path": None,
                 "detail": f"{len(df)} significant terms computed via {provider}, but "
                           "enrichment.csv could NOT be written (file locked)"}
-    reason = status.get("reason", "")
     if reason in TRUSTED_REASONS:
         return {"ok": True, "status": "ok", "reason": reason,
                 "detail": "no significant terms (both sources succeeded)"}
@@ -329,7 +315,7 @@ def _rwr_both_sides_step(drug_syms: list[str], disease_syms: list[str],
             "detail": "; ".join(parts)}
 
 
-# ======== analyze 单对全流程(纪律 6:batch 复用此函数) ========
+# ======== analyze 单对全流程(batch 复用 run_pair) ========
 
 def _jsonable_steps(steps: dict) -> dict:
     """挑出各步结果里可 JSON 序列化的字段(summary.json 用):步骤字典里夹带的
@@ -404,7 +390,6 @@ def run_pair(drug: str, disease: str, out_dir: str) -> dict:
                   f"via RWR (total {len(genes)}){cache_txt}")
         else:
             # 扩展失败按原始交集继续(与网页一致),失败原因记进 summary 供追溯
-            # (旧实现在此分支引用仅成功分支定义的 added,直接 NameError,已随收敛修复)
             expansion = {"added": 0, "error": rwr_exp["error"]}
             print(f"[analyze] expansion  skipped   RWR expansion failed "
                   f"({rwr_exp['error']}); continuing with raw intersection")
@@ -841,6 +826,375 @@ def cmd_batch(args) -> int:
     return 1 if failed_n else 0
 
 
+# ======== 子命令:modules(疾病模块三方法一致性) ========
+
+def _setup_modules(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--genes", required=True,
+                   help="Seed genes (usually disease targets): path to a .txt/.csv, or a comma-separated list")
+    p.add_argument("--add", type=int, default=None, metavar="K",
+                   help="Number of genes each method adds (K); module size = seeds in "
+                        "LCC + K, shared by all three methods (default: config "
+                        "MODULE_EXPAND_K, 100)")
+    p.add_argument("--k", type=int, default=None,
+                   help="Consensus threshold: methods a gene must belong to to count as "
+                        "consistent (default: config CONSENSUS_MIN_METHODS)")
+    p.add_argument("--n-perms", type=int, default=None,
+                   help="Permutation rounds for module significance (degree-matched null; "
+                        "default: config RWR_NULL_PERMS; 0 = skip significance)")
+    p.add_argument("--out", default=None,
+                   help="Output directory (default: CLI_RESULTS_DIR from API.env, else ./results)")
+
+
+def cmd_modules(args) -> int:
+    """疾病模块三方法(RWR/DIAMOnD/近邻扩张)+ Borda 共识 + 置换检验显著性,
+    落盘 consensus.csv / modules.csv / significance.csv(可选)
+    / summary.json。种子与互作组 LCC 取交集,交集外基因进 summary 计数不静默丢。
+    扩张规模口径为"新增数 K"(--add):每个方法新增 K 个基因,模块规模
+    = 落在 LCC 的种子数 + K,与种子集大小无关(旧"模块总规模 N"口径下靶点数
+    ≥ N 即零扩张)。背景互作组未构建时警告并跳过,CLI
+    绝不自动触发下载(同 proximity/rwr)。"""
+    out_dir = _resolve_out_dir(args.out)
+    if out_dir is None:
+        return 1
+    if args.n_perms is not None and args.n_perms < 0:
+        _warn("--n-perms must be >= 0 (0 = skip significance)")
+        return 1
+    if args.add is not None and args.add < 1:
+        _warn("--add must be >= 1 (number of genes each method adds)")
+        return 1
+    seeds = _read_genes(args.genes)
+    if not seeds:
+        _warn(f"no genes parsed from --genes '{args.genes}'")
+        return 1
+    if not interactome.is_built():
+        _warn("background interactome not built; build it in the web UI or via "
+              "tools/build_interactome.py, then rerun")
+        return 1
+    t0 = time.monotonic()
+    from WY.core.disease_modules import (_module_k, consensus_targets,
+                                         export_consensus_csv, module_significance)
+    from WY.core.network_algorithms import _lcc_context
+
+    # 默认值走 _plan_or_config 与核心内置参考值的一致性校验(同 core),快照记有效值
+    k_add = int(_module_k(args.add))
+    print(f"[modules] {len(seeds)} seed genes, K={k_add} (genes added per method), "
+          f"k={'default' if args.k is None else args.k}, "
+          f"n_perms={'default' if args.n_perms is None else args.n_perms}, "
+          f"output directory: {out_dir}")
+    ctx = _lcc_context("Human")
+    res = consensus_targets(ctx, seeds, k_add=k_add, k=args.k)
+    if not res.get("ok"):
+        _warn(f"consensus failed: {res.get('error') or 'unknown error'}")
+        if res.get("error") == "k_add_unavailable":
+            _warn(f"  fewer genes available to add than K={k_add}; lower --add")
+        return 1
+
+    written: list[str] = []
+    cons_path = export_consensus_csv(res["consensus"],
+                                     os.path.join(out_dir, "consensus.csv"))
+    if cons_path:
+        written.append(cons_path)
+    # 三方法成员长表(method,rank,gene;rank 从 1 开始,与网页口径同源)
+    mod_rows = [{"method": m, "rank": r, "gene": g}
+                for m in ("rwr", "diamond", "neighbor")
+                for r, g in enumerate(res["modules"][m], 1)]
+    mods_path = _save_csv(pd.DataFrame(mod_rows), os.path.join(out_dir, "modules.csv"))
+    if mods_path:
+        written.append(mods_path)
+
+    sig_summary = None
+    sig = None
+    perms = args.n_perms if args.n_perms is not None else None
+    if perms is None or perms > 0:  # 默认跑置换检验(--n-perms 0 显式跳过)
+        sig = module_significance(ctx, seeds, k_add=k_add, n_perms=args.n_perms)
+        sig_rows = [{"method": m, **v} for m, v in sig["methods"].items()]
+        sig_path = _save_csv(pd.DataFrame(sig_rows),
+                             os.path.join(out_dir, "significance.csv"))
+        if sig_path:
+            written.append(sig_path)
+        sig_summary = {m: {"p": v["p"], "n_perms": v["n_perms"]}
+                       for m, v in sig["methods"].items()}
+
+    cov = res.get("coverage") or {}
+    cons_df = res["consensus"]
+    is_cons = cons_df["consistent"].astype(bool)
+    is_seed = cons_df["is_seed"].astype(bool)
+    summary = {
+        "command": "modules",
+        "schema": res.get("schema"),
+        "seeds_total": len(seeds),
+        "seeds_out_of_lcc": cov.get("seeds_out_of_lcc", []),
+        "seeds_in_lcc": cov.get("seeds_in_lcc"),
+        # 参数快照(纪律:当次生效值如实入账;k_add/k 取有效值,n_perms None=未跑)
+        "params": {"k_add": k_add,
+                   "k": res.get("k"),
+                   "n_perms": (sig.get("n_perms") if sig is not None else None)},
+        "module_sizes": res.get("module_sizes"),
+        "significance": sig_summary,
+        # 种子被三方法同时捞入、恒为一致:consistent_genes 含种子,
+        # consistent_added 只数新增基因(与网页面板"一致新增"同一个数)
+        "consistent_genes": int(is_cons.sum()),
+        "consistent_added": int((is_cons & ~is_seed).sum()),
+        "added_total": int((~is_seed).sum()),
+        # summary.json 自指:files 计入自身(与落盘后的 written 终态一致)
+        "files": [os.path.basename(p) for p in written] + ["summary.json"],
+        "seconds": round(time.monotonic() - t0, 1),
+    }
+    summary_path = _save_json(summary, os.path.join(out_dir, "summary.json"))
+    if summary_path:
+        written.append(summary_path)
+
+    # 共识表里种子在前(三方法给种子的秩相同),只报一致的新增基因才有信息量
+    top_genes = cons_df.loc[is_cons & ~is_seed, "gene"].head(10).tolist()
+    print(f"[modules] seed coverage {cov.get('seeds_in_lcc', '?')}/{len(seeds)} in LCC"
+          + (f" ({len(cov.get('seeds_out_of_lcc', []))} outside)" if cov.get("seeds_out_of_lcc") else ""))
+    print(f"[modules] sizes: " + ", ".join(f"{m}={n}" for m, n in (res.get("module_sizes") or {}).items())
+          + f", consistent(≥k)={summary['consistent_genes']}"
+          + f" (added {summary['consistent_added']}/{summary['added_total']})")
+    if sig_summary:
+        print("[modules] significance p: " + ", ".join(f"{m}={v['p']:.4g}" for m, v in sig_summary.items()))
+    if top_genes:
+        print(f"[modules] top consistent added genes: {', '.join(top_genes)}")
+    print(f"[modules] done in {summary['seconds']}s: {len(written)} file(s) written"
+          + ("".join(f"\n  {p}" for p in written)))
+    return 0
+
+
+# ======== 子命令:synergy(分离度协同预测) ========
+
+# 批量汇总表列序:分析列 + 可达性列(sort_key/high_confidence 是
+# 一对药裁决的一部分,批量汇总就是排序比较面,不进表则批量输出无法完成排序
+# 使命;列名与网页 list_results 行同源同义,旧档/降级对留空)+ 记账列。
+# r_sort_key 只作展示列(排行语义归分析排行,不进核心数学)。
+_SYNERGY_SUMMARY_COLUMNS = ("drug_a", "drug_b", "disease", "status", "s_ab",
+                            "geometry_label", "p_lower", "z_sep", "power_limited",
+                            "r_tier_a", "r_tier_b", "r_high_conf", "r_sort_key",
+                            "r_sort_key_note",
+                            "detail", "seconds", "directory")
+
+
+def _setup_synergy(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--a", default=None,
+                   help="Drug A name (single-pair mode; mutually exclusive with --input)")
+    p.add_argument("--b", default=None,
+                   help="Drug B name (required with --a; with --input it fixes B for every row, "
+                        "letting the CSV carry only the drug_a column)")
+    p.add_argument("--disease", default=None,
+                   help="Disease name to anchor the analysis (omit for geometry-only, no disease module)")
+    p.add_argument("--input", default=None,
+                   help="Batch CSV with a 'drug_a' column (case-insensitive header); optional "
+                        "'drug_b' and 'disease' columns; row = one pair, no cartesian product")
+    p.add_argument("--top-n", type=int, default=config.SYNERGY_TOP_N,
+                   help=f"Target slice size per drug, 0 = full sets "
+                        f"(default: {config.SYNERGY_TOP_N}, same as the web page default)")
+    p.add_argument("--n-perm", type=int, default=None,
+                   help="Permutation rounds driving the s_AB null AND the three proximity "
+                        f"Z-scores (default: config {config.SYNERGY_N_PERM}; must be >= 10)")
+    p.add_argument("--out", default=None,
+                   help="Directory for synergy_batch_summary.csv "
+                        "(default: CLI_RESULTS_DIR from API.env, else ./results); "
+                        "each successful pair is also archived into the shared "
+                        "synergy-results/ store shown on the web results page")
+
+
+def _read_synergy_csv(path: str, default_b: str | None,
+                      default_disease: str) -> tuple[list[tuple[str, str, str]],
+                                                     list[tuple[int, str]]]:
+    """读协同批量 CSV:drug_a 列必需;drug_b 列在给了 --b 时可省(--b 对整批生效,
+    兼容只带 drug_a 的旧两列清单);disease 列可省(整批用 --disease,两者都缺 =
+    无疾病锚的纯几何对)。行 = 一对,同药多病写多行,不做笛卡尔积。
+    返回 ((a, b, disease) 列表, 非法行列表[(行号, 原因)]);缺 drug_a 列抛 ValueError。"""
+    df = pd.read_csv(path, encoding="utf-8-sig", dtype=str)
+    by_lower = {str(c).strip().lower(): c for c in df.columns}
+    if "drug_a" not in by_lower:
+        raise ValueError(f"synergy batch CSV must have a 'drug_a' column; "
+                         f"got: {', '.join(str(c) for c in df.columns)}")
+    a_col = by_lower["drug_a"]
+    b_col = by_lower.get("drug_b")
+    d_col = by_lower.get("disease")
+    rows: list[tuple[str, str, str]] = []
+    bad: list[tuple[int, str]] = []
+    for i, row in df.iterrows():
+        a = str(row[a_col]).strip() if pd.notna(row[a_col]) else ""
+        cell_b = str(row[b_col]).strip() if (b_col and pd.notna(row[b_col])) else ""
+        b = default_b or cell_b  # --b 优先:整批固定 B,CSV 列(如有)被忽略
+        disease = ((str(row[d_col]).strip() if pd.notna(row[d_col]) else "")
+                   if d_col else "") or default_disease
+        if a and b:
+            rows.append((a, b, disease))
+        else:
+            bad.append((i + 2, "empty drug_a or drug_b"))  # +2:首行为表头,行号从 1 计
+    return rows, bad
+
+
+def _synergy_progress_printer(prefix: str):
+    """CLI 侧进度:核心只发 fraction(无文案纪律),这里每 ~20% 打一行避免刷屏。"""
+    state = {"last": -1}
+
+    def progress(fraction=None, **kw) -> None:
+        pct = int(round((fraction or 0.0) * 100))
+        if pct // 20 > state["last"] // 20:
+            state["last"] = pct
+            print(f"{prefix} {pct}%")
+
+    return progress
+
+
+def _synergy_one(a: str, b: str, disease: str, *, top_n: int | None,
+                 n_perm: int | None, prefix: str) -> tuple[dict | None, str, float]:
+    """单对执行:四库合并靶点 → 证据切片(disease 不切片,与网页同语义)→
+    core.analyze_pair → archive_run 进共享 synergy-results/。
+    返回 (契约或 None, 明细, 耗时秒, 归档目录名或 None);明细里错误用稳定令牌
+    (与 API/前端同词表)。"""
+    t0 = time.monotonic()
+    progress = _synergy_progress_printer(prefix)
+    progress(fraction=0.02)
+    d_genes: list[str] = []
+    if disease:
+        d_df = get_disease_targets_merged(disease)
+        d_genes = sorted({str(g) for g in d_df["approvedSymbol"].dropna()}) \
+            if d_df is not None and not d_df.empty else []
+        if not d_genes:
+            return None, f"synergy:no_targets_disease: {disease}", time.monotonic() - t0, None
+    ma = get_drug_targets_merged(a)  # 留完整明细 df 供可达性挂载
+    a_genes = slice_targets_top_n(ma, top_n)
+    if not a_genes:
+        return None, f"synergy:no_targets_a: {a}", time.monotonic() - t0, None
+    mb = get_drug_targets_merged(b)
+    b_genes = slice_targets_top_n(mb, top_n)
+    if not b_genes:
+        return None, f"synergy:no_targets_b: {b}", time.monotonic() - t0, None
+    try:
+        contract = analyze_pair(
+            a_genes, b_genes, d_genes, drug_a=a, drug_b=b,
+            disease_name=disease, disease_source="platform_targets",
+            n_perm=n_perm, proximity_n_perm=n_perm,
+            top_n=top_n, sort_rule=SORT_RULE, progress=progress,
+        )
+        contract = mount_reachability(contract, ma, mb)  # 可达性挂载(明细 df 复用)
+    except (SynergyPrecheckError, InteractomeNotBuiltError) as e:
+        # 稳定令牌进汇总表(与 API/前端同词表);带 reason/detail 结构的按结构拼,避免重复
+        reason, body = getattr(e, "reason", None), getattr(e, "detail", None)
+        detail = f"{reason}: {body}" if reason and body else str(e)
+        return None, detail, time.monotonic() - t0, None
+    except Exception as e:  # 崩溃对记失败照跑下一对(与 batch 命令同纪律,批量不中断)
+        logging.exception("synergy pair '%s' x '%s' crashed", a, b)
+        return None, f"crash: {type(e).__name__}: {e}", time.monotonic() - t0, None
+    directory = archive_run(contract, a, b)
+    return contract, "ok", time.monotonic() - t0, directory
+
+
+def cmd_synergy(args) -> int:
+    """分离度协同预测:单对(--a/--b)或批量(--input CSV)。每对产出契约 JSON 归档进
+    synergy-results/(与网页结果管理页同库互见),批量再出 synergy_batch_summary.csv。
+    单对失败不中断批量;任一对失败退出码 1。CLI 只出表,不绘图。"""
+    if bool(args.a) == bool(args.input):
+        _warn("specify exactly one of --input (batch CSV) or --a (single pair)")
+        return 1
+    if args.a and not args.b:
+        _warn("--b is required in single-pair mode")
+        return 1
+    if args.n_perm is not None and args.n_perm < 10:
+        _warn("--n-perm must be >= 10")
+        return 1
+    if args.top_n < 0:
+        _warn("--top-n must be >= 0 (0 = full sets)")
+        return 1
+    top_n = None if args.top_n == 0 else args.top_n
+
+    if args.a:
+        pairs = [(args.a.strip(), args.b.strip(), (args.disease or "").strip())]
+        bad_rows: list[tuple[int, str]] = []
+        out_dir = None  # 单对不出汇总表,归档即结果
+    else:
+        out_dir = _resolve_out_dir(args.out)
+        if out_dir is None:
+            return 1
+        try:
+            pairs, bad_rows = _read_synergy_csv(args.input, (args.b or "").strip() or None,
+                                                (args.disease or "").strip())
+        except (OSError, ValueError) as e:
+            _warn(f"failed to read batch CSV '{args.input}': {e}")
+            return 1
+        if not pairs and not bad_rows:
+            _warn("batch CSV has no data rows")
+            return 1
+
+    print(f"[synergy] {len(pairs)} pair(s)"
+          + (f", {len(bad_rows)} invalid row(s)" if bad_rows else "")
+          + f", top_n={'full' if top_n is None else top_n}, sort={SORT_RULE}")
+    rows: list[dict] = []
+    ok_n = 0
+    for n, (a, b, disease) in enumerate(pairs, 1):
+        label = f"{a} x {b}" + (f" ({disease})" if disease else "")
+        prefix = f"[synergy] ({n}/{len(pairs)}) {label}"
+        print(prefix)
+        contract, detail, seconds, directory = _synergy_one(
+            a, b, disease, top_n=top_n, n_perm=args.n_perm, prefix=prefix)
+        record = {"drug_a": a, "drug_b": b, "disease": disease, "status": "failed",
+                  "s_ab": "", "geometry_label": "", "p_lower": "", "z_sep": "",
+                  "power_limited": "",
+                  "r_tier_a": "", "r_tier_b": "", "r_high_conf": "",
+                  "r_sort_key": "", "r_sort_key_note": "",
+                  "detail": detail, "seconds": round(seconds, 1),
+                  "directory": ""}
+        if contract is not None:
+            ok_n += 1
+            sep = contract.get("separation", {})
+            null = sep.get("null", {})
+            record.update(
+                status="ok",
+                s_ab=f"{sep.get('s_ab'):.4f}" if sep.get("s_ab") is not None else "",
+                geometry_label=contract.get("geometry_label", ""),
+                p_lower=f"{null.get('p_lower'):.4g}" if null.get("p_lower") is not None else "",
+                z_sep=f"{null.get('z'):.3f}" if null.get("z") is not None else "",
+                power_limited=1 if contract.get("inputs", {}).get("power_limited") else 0,
+                directory=directory or "",
+            )
+            # 可达性列直取契约摘要块;槽位 null(缓存未就绪降级)留空不伪造
+            r = contract.get("reachability")
+            if r:
+                sk = r.get("sort_key")
+                record.update(
+                    r_tier_a=(r.get("drug_a") or {}).get("tier") or "",
+                    r_tier_b=(r.get("drug_b") or {}).get("tier") or "",
+                    r_high_conf=r.get("high_confidence"),
+                    r_sort_key=f"{sk:.4f}" if sk is not None else "",
+                    r_sort_key_note=r.get("sort_key_note") or "",
+                )
+            print(f"[synergy] ({n}/{len(pairs)}) ok: s_ab={record['s_ab']} "
+                  f"({record['geometry_label']}, p_lower={record['p_lower']})"
+                  + (", power_limited" if record["power_limited"] else ""))
+        else:
+            print(f"[synergy] ({n}/{len(pairs)}) FAILED: {detail}")
+        rows.append(record)
+
+    # 结构非法行也按失败入汇总,保证"每行一条记录"对得上账(与 batch 命令同纪律)
+    for lineno, reason in bad_rows:
+        rows.append({"drug_a": "", "drug_b": "", "disease": "", "status": "failed",
+                     "s_ab": "", "geometry_label": "", "p_lower": "", "z_sep": "",
+                     "power_limited": "",
+                     "r_tier_a": "", "r_tier_b": "", "r_high_conf": "",
+                     "r_sort_key": "", "r_sort_key_note": "",
+                     "detail": f"line {lineno}: {reason}",
+                     "seconds": "", "directory": ""})
+
+    if out_dir is not None:
+        summary_csv = os.path.join(out_dir, "synergy_batch_summary.csv")
+        try:
+            pd.DataFrame(rows, columns=_SYNERGY_SUMMARY_COLUMNS).to_csv(
+                summary_csv, index=False, encoding="utf-8-sig")
+        except PermissionError:
+            _warn(f"cannot write '{summary_csv}': file is locked by another program "
+                  "(close it, e.g. Excel, and rerun to refresh the summary)")
+            return 1
+
+    failed_n = len(rows) - ok_n
+    print(f"[synergy] done: ok={ok_n} failed={failed_n}"
+          + (f"; summary: {summary_csv}" if out_dir is not None else ""))
+    return 1 if failed_n else 0
+
+
 def _setup_serve(p) -> None:
     p.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=8000, help="port (default 8000)")
@@ -856,6 +1210,11 @@ def cmd_serve(args) -> int:
 
     import uvicorn
     from WY.api import app
+
+    # web 服务跟随界面语言:模块头的英文钉死只该约束 CLI 输出;serve 的
+    # job 进度等 core 文案面向浏览器展示,按 UI_LANG 取词(ui_settings.json 已在
+    # config 导入时应用;前端切语言保存后,新任务的进度文案即时换语言)
+    i18n.set_lang_provider(lambda: config.UI_LANG)
 
     url = f"http://{args.host}:{args.port}"
     # 端口预检:占用时给友好指引而不是 winerror 10048 裸异常
@@ -889,6 +1248,8 @@ HANDLER_HELP = {
     "rwr": "Random-walk-with-restart ranking of the whole network from seed genes",
     "analyze": "Full pipeline for one drug-disease pair (all steps + summary.json)",
     "batch": "Run the full pipeline for many drug-disease pairs from a CSV (batch summary + resume)",
+    "modules": "Disease-module consensus: RWR/DIAMOnD/neighbor expansion + Borda consensus + permutation significance from seed genes",
+    "synergy": "Separation-based synergy prediction for drug pairs (--a/--b or --input batch CSV)",
 }
 
 COMMANDS = {
@@ -900,6 +1261,8 @@ COMMANDS = {
     "rwr": (_setup_rwr, cmd_rwr),
     "analyze": (_setup_analyze, cmd_analyze),
     "batch": (_setup_batch, cmd_batch),
+    "modules": (_setup_modules, cmd_modules),
+    "synergy": (_setup_synergy, cmd_synergy),
 }
 
 

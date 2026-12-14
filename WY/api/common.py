@@ -24,7 +24,7 @@ _ZIP_NAMES = {
 
 
 def _resolve_under(base: str, rel: str, *, allow_root: bool = False) -> str | None:
-    """realpath 包含校验(2026-11 P1-A 口径的公共件):把 rel 拼到 base 下并解析
+    """realpath 包含校验:把 rel 拼到 base 下并解析
     符号链接/../穿越,逃逸出 base 时返回 None。allow_root 决定恰好等于 base 本身
     (请求根目录)是否放行;Windows 盘符绝对路径会让 os.path.join 整段丢弃 base
     前缀,realpath 后同样逃逸,一并拦下。"""
@@ -50,7 +50,7 @@ def _rel_downloads(path: str) -> str | None:
 
 
 def _attachment(fname: str, disposition: str = "attachment") -> str:
-    """Content-Disposition 头(自 retrieve.py 升为公共件)。文件名含非 ASCII(中文药名等)
+    """Content-Disposition 头。文件名含非 ASCII(中文药名等)
     时按 RFC 5987 补 filename*:FastAPI 响应头按 latin-1 编码,直接放中文会 500。
     disposition 支持 attachment(下载)/ inline(内嵌展示)。"""
     if fname.isascii():
@@ -104,6 +104,9 @@ def _settings_snapshot() -> dict:
         "gsea_permutation_num": config.GSEA_PERMUTATION_NUM,
         "proximity_n_perm": config.PROXIMITY_N_PERM,
         "rwr_null_perms": config.RWR_NULL_PERMS,
+        # 分离度协同预测:页面选择器的初始默认值
+        "synergy_top_n": config.SYNERGY_TOP_N,
+        "synergy_n_perm": config.SYNERGY_N_PERM,
         "gsea_set_min_size": config.GSEA_SET_MIN_SIZE,
         "gsea_set_max_size": config.GSEA_SET_MAX_SIZE,
         "gsea_fdr_screen": config.GSEA_FDR_SCREEN,

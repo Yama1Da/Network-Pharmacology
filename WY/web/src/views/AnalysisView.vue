@@ -1,26 +1,38 @@
 <script setup lang="ts">
-/** PPI 分析(Data_Network 的 TS 迁移,阶段 3a)。
+/** PPI 分析页。
  * 产物直出:分析图表由后端落盘、经 /api/artifacts 伺服;交互区重跑(模块/GSEA)
- * 无状态化——从落盘 nodes/edges CSV 重建图。行为与 Streamlit 版一致。 */
+ * 无状态化——从落盘 nodes/edges CSV 重建图。 */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  api, artifactsUrl, type PpiAnalyzeBody, type PpiResult, type RwrRow, type Row
+  api, artifactsUrl, type PpiResult, type Row
 } from '../api'
 import { takePrefill } from '../store'
-import { useJob } from '../composables/useJob'
 import { useNotice } from '../composables/useNotice'
+import { useAnalysisJob } from '../composables/useAnalysisJob'
 import Stepper from '../components/Stepper.vue'
-import { downloadBlob } from '../utils/download'
+import AnalysisDownloadSection from '../components/AnalysisDownloadSection.vue'
+import AnalysisGseaSection from '../components/AnalysisGseaSection.vue'
+import AnalysisModulesSection from '../components/AnalysisModulesSection.vue'
+import AnalysisNetworkViewer from '../components/AnalysisNetworkViewer.vue'
+import AnalysisProximitySection from '../components/AnalysisProximitySection.vue'
+import AnalysisReachCmpSection from '../components/AnalysisReachCmpSection.vue'
+import AnalysisRwrSection from '../components/AnalysisRwrSection.vue'
+import ConsensusPanel from '../components/ConsensusPanel.vue'
 import { fmt } from '../utils/format'
 
 const { t } = useI18n()
 
 /* ---------------- 表单 ---------------- */
 
+/* 已缓存查询名下拉(与协同页同源同款):本地 merged 缓存的药/病查询名,
+ * 只读本地不联网;拉取失败输入框照常手输(SynergyView 同款降级) */
+const drugOptions = ref<string[]>([])
+const diseaseOptions = ref<string[]>([])
+
 const mode = ref<'names' | 'genes'>('names')
-const drug = ref('metformin')
-const disease = ref('Type 2 diabetes mellitus')
+const drug = ref('')
+const disease = ref('')
 const genesText = ref('')
 const score = ref(0.45)
 const networkType = ref('full')
@@ -36,181 +48,79 @@ const snapshot = computed<(string | number)[]>(() => [
   score.value, networkType.value, rwrExpand.value, hubTopN.value, hubMethod.value
 ])
 
-/* ---------------- 分析任务 ---------------- */
-
-const ppi = ref<PpiResult | null>(null)
-const job = useJob((result) => {
-  ppi.value = result as unknown as PpiResult
-})
-
-const stages = computed<string[]>(() => {
-  const base = ['targets', 'string', 'graph', 'enrichment']
-  const extra = mode.value === 'names' ? ['gsea', 'network'] : []
-  return [...base, ...extra, 'modules', 'save']
-})
-
-const stageLabels = computed<Record<string, string>>(() => ({
-  targets: t('web.analysis.stage_targets'),
-  string: t('web.analysis.stage_string'),
-  graph: t('web.analysis.stage_graph'),
-  enrichment: t('web.analysis.stage_enrichment'),
-  gsea: t('web.analysis.stage_gsea'),
-  network: t('web.analysis.stage_network'),
-  modules: t('web.analysis.stage_modules'),
-  save: t('web.analysis.stage_save')
-}))
-const STATE_ICON: Record<string, string> = { pending: '○', running: '◐', done: '●' }
-
-const stepStates = computed<Record<string, string>>(() => {
-  const map: Record<string, string> = {}
-  for (const k of stages.value) map[k] = 'pending'
-  const p = job.extra.value as { step?: string; state?: string; steps?: Record<string, string> }
-  // 后端富集/GSEA/邻近度+RWR/模块检测并发执行,整体上报 steps 映射 → 多阶段同时点亮;
-  // steps 缺失时(旧任务/其他作业)退回单 step/state 语义
-  if (p?.steps) {
-    for (const [k, st] of Object.entries(p.steps)) if (k in map) map[k] = st
-  } else if (p?.step && p?.state && p.step in map) {
-    map[p.step] = p.state
-  }
-  return map
-})
-
-function analyze(): void {
-  if (mode.value === 'names' && (!drug.value.trim() || !disease.value.trim())) {
-    flash(t('web.analysis.need_names'))
-    return
-  }
-  // genes 模式下 drug/disease 是隐藏表单的残留值,与结果无关:传空,后端 params
-  // 快照同样置空,两侧一致,paramsStale 才不会误报参数过期
-  const namesMode = mode.value === 'names'
-  const body: PpiAnalyzeBody = {
-    mode: mode.value, drug: namesMode ? drug.value : '', disease: namesMode ? disease.value : '',
-    genes_text: genesText.value,
-    score: score.value, network_type: networkType.value, rwr_expand: rwrExpand.value,
-    hub_top_n: hubTopN.value, hub_method: hubMethod.value
-  }
-  void job.run(api.analyzePpi(body), { doneText: t('web.analysis.report_done') })
-}
-
-/* ---------------- 结果 ---------------- */
-
-const paramsStale = computed(() => {
-  if (!ppi.value) return false
-  const a = snapshot.value
-  const b = ppi.value.params
-  return a.length !== b.length || a.some((v, i) => String(v) !== String(b[i]))
-})
-
 const { notice, flash } = useNotice(3200)
 
-const view = ref('')
-const availableViews = computed(() => ppi.value?.views ?? [])
-const effectiveView = computed(() => {
-  const v = view.value
-  if (v && availableViews.value.includes(v)) return v
-  return availableViews.value.includes('cytoscape') ? 'cytoscape' : 'interactive'
+/* 主作业(ppi 数据源/job/七阶段显示/hub 表可达性/paramsStale/analyze/resume)
+ * 见 useAnalysisJob;表单状态留壳层——一致性面板 fill 联动写表单字段,datalist
+ * 与模板绑定都在此处,拆走接线大于收益 */
+const {
+  ppi, paramsStale, job, reachFilter, hasReach, reachTier, reachWord, reachTitle,
+  hubCols, hubRowsShown, stages, stageLabels, STATE_ICON, stepStates,
+  analyze, resumeAnalyzeJob
+} = useAnalysisJob({
+  mode, drug, disease, genesText, score, networkType, rwrExpand, hubTopN, hubMethod,
+  snapshot, flash
 })
-function setView(v: string): void {
-  view.value = v
-}
-const viewLabels = computed<Record<string, string>>(() => ({
-  interactive: t('web.analysis.view_interactive'),
-  static: t('web.analysis.view_static'),
-  string: t('web.analysis.view_string'),
-  cytoscape: t('web.analysis.view_cytoscape')
-}))
 
 const artifacts = computed(() => ppi.value?.artifacts ?? {})
 function art(key: string): string | null {
   return artifacts.value[key] ?? null
 }
 
+/* 一致性面板强制刷新信号:主分析 job 的 jobId 每次提交唯一——同名药病对重跑
+ * 时运行目录不变,directory_rel 观察不到;GSEA/模块重跑走独立端点不碰主 jobId */
+const runKey = computed(() => job.jobId.value)
+
 /* 邻近度(PpiResult.proximity 已是 ProximityResult,无需再转 any) */
 const prox = computed(() => ppi.value?.proximity ?? null)
 
-/* RWR */
+/* 暴露约束前后排序对比摘要:gate=false → 结论行;true → artifacts 出图 */
+const reachCmp = computed(() => ppi.value?.reach_compare ?? null)
+
+/* RWR(侧切换与行拆分在 AnalysisRwrSection) */
 const rwr = computed(() => ppi.value?.rwr ?? null)
-const rwrSide = ref<'disease_seeds' | 'drug_seeds'>('disease_seeds')
-const rwrRes = computed(() => rwr.value?.[rwrSide.value] ?? null)
-const rwrTop = computed<(RwrRow & { is_seed: boolean })[]>(() => {
-  const res = rwrRes.value
-  if (!res?.ok) return []
-  const seeds = (res.seeds ?? []).map((r) => ({ ...r, is_seed: true }))
-  const non = (res.top_nonseed ?? []).map((r) => ({ ...r, is_seed: false }))
-  return [...seeds, ...non].sort((a, b) => b.score - a.score)
-})
-const rwrNonSeed = computed(() => rwrTop.value.filter((r) => !r.is_seed))
-const rwrSeeds = computed(() => rwrTop.value.filter((r) => r.is_seed))
 
-/* 模块 / GSEA 重跑 */
-const modsJob = useJob((result) => {
-  if (ppi.value) {
-    ppi.value = { ...ppi.value, modules: {
-      summary: (result.summary ?? []) as Row[],
-      failures: (result.failures ?? []) as unknown[],
-      no_sig: (result.no_sig ?? []) as number[],
-      hidden_single: Number(result.hidden_single ?? 0),
-      enr_rows: (result.enr_rows ?? []) as Row[],
-      enr_total: Number(result.enr_total ?? 0),
-      enr_modules: Number(result.enr_modules ?? 0)
-    } }
+/* 模块 / GSEA 重跑:完成事件由组件 emit,此处合并回 PpiResult(单一结果对象)
+ * 并 flash */
+function onGseaDone(result: Record<string, unknown>, side: 'drug' | 'disease'): void {
+  if (!ppi.value) return
+  const g = { ...ppi.value.gsea }
+  g[side] = {
+    reason: String(result.reason ?? ''),
+    stats: (result.stats ?? {}) as Row,
+    rows: (result.rows ?? []) as Row[]
   }
-  flash(t('web.analysis.modules_done_flash'))
-})
-const gseaJob = useJob((result) => {
-  if (ppi.value && gseaSide.value) {
-    const g = { ...ppi.value.gsea }
-    g[gseaSide.value] = {
-      reason: String(result.reason ?? ''),
-      stats: (result.stats ?? {}) as Row,
-      rows: (result.rows ?? []) as Row[]
-    }
-    ppi.value = { ...ppi.value, gsea: g }
-  }
+  ppi.value = { ...ppi.value, gsea: g }
   flash(t('web.analysis.gsea_done_flash'))
-})
-const gseaSide = ref<'drug' | 'disease'>('drug')
-const gseaRes = computed(() => ppi.value?.gsea?.[gseaSide.value] ?? null)
-const gseaDone = computed(() => {
-  const g = gseaRes.value
-  return !!g && !paramsStale.value &&
-    !['request_failed', 'circuit_open', 'normalize_empty'].includes(g.reason)
-})
+}
+function onModulesDone(modules: NonNullable<PpiResult['modules']>): void {
+  if (!ppi.value) return
+  ppi.value = { ...ppi.value, modules }
+  flash(t('web.analysis.modules_done_flash'))
+}
+/* 重跑忙闲回传(组件 emit):「开始分析」按钮防重入——重跑中禁点 */
+const gseaRerunning = ref(false)
+const modsRerunning = ref(false)
 
-/* 下载清单 */
-/** 下载区逐项说明。注意 vue-i18n 的 te() 不认扁平点号键,改以 t() 原样返回键名判定缺失
- * (词典缺键的未来产物回退显示产物键名)。 */
-function dlDesc(key: string): string {
-  const ik = `web.analysis.dl_desc.${key}`
-  const s = t(ik)
-  return s === ik ? key : s
+/* 多方法一致性面板联动:
+ * - saved:一致性产物是在分析完成后另起的任务写的,本次 ppi.files 快照里没有
+ *   ——按后端 files_written 补进下载列表(目录 rel 与 _serialize_ppi 同构);
+ * - fill:一致子集填进手动模式基因框,参数过期标记自然亮起,
+ *   用户自己点「开始分析」重跑——严守「默认不替换」红线。 */
+function consensusSaved(names: string[]): void {
+  const dir = ppi.value?.directory_rel
+  if (!dir || !ppi.value) return
+  const known = new Set((ppi.value.files ?? []).map((f) => f.name))
+  const add = names.filter((n) => n && !known.has(n))
+    .map((n) => ({ name: n, rel: `${dir}/${n}` }))
+  if (add.length) ppi.value = { ...ppi.value, files: [...(ppi.value.files ?? []), ...add] }
 }
 
-const downloadItems = computed<{ label: string; rel: string }[]>(() => {
-  const a = artifacts.value
-  const out: { label: string; rel: string }[] = []
-  for (const key of ['nodes', 'edges', 'html', 'graphml', 'enrichment_csv',
-    'network_png', 'network_svg', 'string_png', 'string_svg', 'cyto_png', 'cyto_svg',
-    'core_png', 'core_svg', 'dtp_png', 'dtp_svg',
-    'enrichment_bar_png', 'enrichment_bar_svg', 'enrichment_dot_png', 'enrichment_dot_svg',
-    'gsea_drug_png', 'gsea_drug_svg', 'gsea_disease_png', 'gsea_disease_svg',
-    'gsea_drug_csv', 'gsea_disease_csv', 'rwr_disease_csv', 'rwr_drug_csv',
-    'proximity_csv', 'query_genes_csv', 'modules_csv', 'module_enrichment_csv']) {
-    if (a[key]) out.push({ label: key, rel: a[key] })
-  }
-  return out
-})
-
-const dirName = computed(() =>
-  (ppi.value?.directory_rel ?? '').split('/').pop() ?? '')
-
-async function zipWholeDirectory(): Promise<void> {
-  if (!dirName.value) return
-  try {
-    downloadBlob(await api.zip('downloads', [dirName.value]), `${dirName.value}.zip`)
-  } catch {
-    flash(t('web.analysis.dl_zip_fail'))
-  }
+function fillFromConsensus(genes: string[]): void {
+  if (!genes.length) return
+  mode.value = 'genes'
+  genesText.value = genes.join(', ')
+  flash(t('web.analysis.consensus_filled', { count: genes.length }))
 }
 
 onMounted(() => {
@@ -221,6 +131,16 @@ onMounted(() => {
     drug.value = pf.drug
     disease.value = pf.disease
   }
+  void resumeAnalyzeJob()
+  void (async () => {
+    try {
+      const lib = await api.synergyLibrary()
+      drugOptions.value = lib.drugs
+      diseaseOptions.value = lib.diseases
+    } catch {
+      /* 本地库清单不可达时输入框照常手输 */
+    }
+  })()
 })
 </script>
 
@@ -232,7 +152,7 @@ onMounted(() => {
   <!-- ================= 表单 ================= -->
   <div class="panel wide s4">
     <div class="xlinks">
-      <a class="bar-btn" href="#/data">{{ t('web.nav.data_link') }}</a>
+      <a class="bar-btn" href="#/artifacts">{{ t('web.nav.artifacts_link') }}</a>
     </div>
     <div class="mode-row">
       <span class="ctl-label">{{ t('web.analysis.mode_label') }}</span>
@@ -244,13 +164,22 @@ onMounted(() => {
     </div>
 
     <div v-if="mode === 'names'" class="names-form">
+      <!-- 已缓存查询名下拉:与协同页同款 datalist + 自由手输,
+           数据源 /api/synergy/library(list_known_targets,merged 缓存命中名)——
+           选中即缓存命中,分析免重新联网,一致性面板种子解析也秒回 -->
+      <datalist id="analysis-drug-options">
+        <option v-for="d in drugOptions" :key="d" :value="d"></option>
+      </datalist>
+      <datalist id="analysis-disease-options">
+        <option v-for="d in diseaseOptions" :key="d" :value="d"></option>
+      </datalist>
       <label class="field">
-        <input v-model="drug" spellcheck="false" :placeholder="t('web.common.ph_drug')" />
+        <input v-model="drug" spellcheck="false" list="analysis-drug-options" :placeholder="t('web.common.ph_drug')" />
         <i class="line"></i>
       </label>
       <span class="cross">×</span>
       <label class="field">
-        <input v-model="disease" spellcheck="false" :placeholder="t('web.common.ph_disease')" />
+        <input v-model="disease" spellcheck="false" list="analysis-disease-options" :placeholder="t('web.common.ph_disease')" />
         <i class="line"></i>
       </label>
     </div>
@@ -290,7 +219,7 @@ onMounted(() => {
     </div>
 
     <div class="build-row">
-      <button class="build" :disabled="job.running.value || modsJob.running.value || gseaJob.running.value"
+      <button class="build" :disabled="job.running.value || gseaRerunning || modsRerunning"
               :title="t('web.analysis.build_title')" :aria-label="t('web.analysis.build_title')" @click="analyze">
         <svg viewBox="0 0 24 14" width="26" height="15">
           <path d="M1 7h20M15.5 1.5 21.5 7l-6 5.5" fill="none" stroke="currentColor"
@@ -339,156 +268,68 @@ onMounted(() => {
     </p>
     <p v-if="!ppi.genes_count" class="stale">{{ t('web.analysis.no_common') }}</p>
     <p v-if="!ppi.edges" class="stale">{{ t('web.analysis.no_edges') }}</p>
+    <!-- 衔接说明:0 交集时下方邻近度/
+         RWR/一致性仍有结果,不解释会让用户误以为"没网还能算"是 bug——它们走的是
+         背景互作组 × 双方全量靶点的另一条数据线,与交集网络无关 -->
+    <p v-if="!ppi.genes_count" class="hint-line">{{ t('web.analysis.empty_overlap_hint') }}</p>
 
-    <!-- Hub 表 -->
+    <!-- Hub 表(可达性标注列:names 模式懒取;过滤默认"全部") -->
     <section v-if="ppi.hub_table.length" class="sec">
       <h3 class="sec-title">
         {{ ppi.hub_rule.startsWith('top')
           ? t('web.analysis.hub_top_title', { n: ppi.hub_table.length, method: ppi.hub_method_eff })
           : t('web.analysis.hub_title') }}
+        <select v-if="hasReach" v-model="reachFilter" class="reach-filter"
+                :title="t('web.reach.filter')" style="margin-left:12px">
+          <option value="all">{{ t('web.reach.filter_all') }}</option>
+          <option value="partial_up">{{ t('web.reach.filter_partial_up') }}</option>
+          <option value="reachable">{{ t('web.reach.filter_reachable') }}</option>
+          <option value="judged">{{ t('web.reach.filter_judged') }}</option>
+        </select>
       </h3>
       <div class="tbl-wrap">
         <table class="tbl">
           <thead>
-            <tr><th v-for="k in Object.keys(ppi.hub_table[0])" :key="k">{{ k }}</th></tr>
+            <tr>
+              <th v-for="k in hubCols" :key="k">{{ k === '__reach' ? t('web.reach.col') : k }}</th>
+            </tr>
           </thead>
           <tbody>
-            <tr v-for="(r, i) in ppi.hub_table" :key="i">
+            <tr v-for="(r, i) in hubRowsShown" :key="i">
               <td v-for="(v, k) in r" :key="k">{{ v }}</td>
+              <td v-if="hasReach">
+                <span class="reach-cell" :class="`reach-${reachTier(r.gene)}`"
+                      :title="reachTitle(r.gene)">
+                  {{ reachWord(r.gene) }}
+                </span>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- 网络图:视图切换 -->
-    <section class="sec">
-      <h3 class="sec-title">{{ t('web.analysis.sec_network') }}</h3>
-      <div class="lv-group">
-        <button v-for="v in ppi.views" :key="v" class="lv"
-                :class="{ on: effectiveView === v }" @click="setView(v)">{{ viewLabels[v] }}</button>
-      </div>
-      <p v-if="effectiveView === 'string'" class="hint-line">{{ t('web.analysis.view_string_hint') }}</p>
-      <p v-if="effectiveView === 'cytoscape'" class="hint-line">{{ t('web.analysis.view_cyto_hint') }}</p>
-      <iframe v-if="effectiveView === 'interactive'"
-              class="fig-frame" :src="artifactsUrl(art('html') ?? '')" />
-      <img v-else-if="effectiveView === 'static'"
-           class="fig-img" :src="artifactsUrl(art('png') ?? '')" alt="static network" />
-      <img v-else-if="effectiveView === 'string'"
-           class="fig-img" :src="artifactsUrl(art('string_png') ?? '')" alt="string style" />
-      <img v-else class="fig-img" :src="artifactsUrl(art('cyto_png') ?? '')" alt="cytoscape style" />
-      <p class="hint-line">{{ t('web.analysis.views_saved_hint') }}</p>
-    </section>
+    <!-- 网络图:视图切换 + 核心靶点 -->
+    <AnalysisNetworkViewer :views="ppi.views" :artifacts="artifacts" />
 
-    <!-- 核心靶点 -->
-    <section v-if="art('core_png')" class="sec">
-      <h3 class="sec-title">{{ t('web.analysis.sec_core') }}</h3>
-      <img class="fig-img" :src="artifactsUrl(art('core_png') ?? '')" alt="core targets" />
-    </section>
+    <!-- 邻近度(有结果且 names 模式才渲染;空网络时 proximity=null 整块不出现) -->
+    <template v-if="prox && ppi.params[0] === 'names'">
+      <AnalysisProximitySection :prox="prox" />
+    </template>
 
-    <!-- 邻近度 -->
-    <section v-if="prox && ppi.params[0] === 'names'" class="sec">
-      <h3 class="sec-title">{{ t('web.analysis.sec_prox') }}</h3>
-      <p class="hint-line">
-        {{ t('web.analysis.prox_setup', { n: prox.n_perm, seed: prox.seed ?? '-' }) }}
-      </p>
-      <template v-if="prox.error === 'not_built'">
-        <p class="stale">{{ t('web.analysis.prox_not_built') }}</p>
-      </template>
-      <template v-else-if="prox.error &&
-                           ['low_coverage_drug', 'low_coverage_disease', 'empty_after_filter'].includes(prox.error)">
-        <p class="stale">
-          {{ t('web.analysis.prox_low_cov', { din: prox.coverage?.drug_in_lcc ?? 0, dtotal: prox.coverage?.drug_total ?? 0,
-                                               iin: prox.coverage?.disease_in_lcc ?? 0, itotal: prox.coverage?.disease_total ?? 0 }) }}
-        </p>
-      </template>
-      <template v-else-if="prox.error">
-        <p class="stale">{{ t('web.analysis.prox_fail', { err: prox.error }) }}</p>
-      </template>
-      <template v-else-if="prox.ok">
-        <div class="metrics three">
-          <div class="metric"><b>{{ fmt(prox.d_c) }}</b><span>{{ t('web.analysis.m_dc') }}</span></div>
-          <div class="metric"><b>{{ fmt(prox.z) }}</b><span>{{ t('web.analysis.m_z') }}</span></div>
-          <div class="metric"><b>{{ fmt(prox.p_empirical, 4) }}</b><span>{{ t('web.analysis.m_p') }}</span></div>
-        </div>
-        <p class="hint-line" :class="{ good: typeof prox.z === 'number' && prox.z < 0 }">
-          {{ typeof prox.z === 'number'
-            ? (prox.z < 0 ? t('web.analysis.prox_support') : t('web.analysis.prox_unsupported'))
-            : t('web.analysis.prox_degenerate') }}
-        </p>
-        <p class="hint-line">
-          {{ t('web.analysis.prox_lcc', { nodes: prox.lcc_nodes, din: prox.coverage?.drug_in_lcc ?? 0,
-                                          dtotal: prox.coverage?.drug_total ?? 0,
-                                          iin: prox.coverage?.disease_in_lcc ?? 0,
-                                          itotal: prox.coverage?.disease_total ?? 0 }) }}
-          {{ prox.cached ? t('web.analysis.cached_hit') : '' }}
-        </p>
-        <template v-if="prox.d_c_excl != null">
-          <p class="hint-line">{{ t('web.analysis.prox_excl', { n: prox.n_excl ?? 0 }) }}</p>
-          <div class="metrics three">
-            <div class="metric"><b>{{ fmt(prox.d_c_excl) }}</b><span>{{ t('web.analysis.m_dc_excl') }}</span></div>
-            <div class="metric"><b>{{ fmt(prox.z_excl) }}</b><span>{{ t('web.analysis.m_z_excl') }}</span></div>
-            <div class="metric"><b>{{ fmt(prox.p_excl, 4) }}</b><span>{{ t('web.analysis.m_p_excl') }}</span></div>
-          </div>
-        </template>
-      </template>
-    </section>
+    <!-- 暴露约束前后排序对比 -->
+    <AnalysisReachCmpSection v-if="reachCmp" :reach-cmp="reachCmp" :artifacts="artifacts" />
 
-    <!-- RWR -->
-    <section v-if="rwr && ppi.params[0] === 'names'" class="sec">
-      <details class="fold">
-        <summary class="sec-title fold-title">{{ t('web.analysis.sec_rwr') }}</summary>
-        <p class="hint-line">{{ t('web.analysis.rwr_hint') }}</p>
-        <div class="lv-group">
-          <button class="lv" :class="{ on: rwrSide === 'disease_seeds' }"
-                  @click="rwrSide = 'disease_seeds'">{{ t('web.analysis.rwr_side_disease') }}</button>
-          <i class="lv-sep">/</i>
-          <button class="lv" :class="{ on: rwrSide === 'drug_seeds' }"
-                  @click="rwrSide = 'drug_seeds'">{{ t('web.analysis.rwr_side_drug') }}</button>
-        </div>
-        <template v-if="rwrRes">
-          <p v-if="rwrRes.error === 'not_built'" class="stale">{{ t('web.analysis.rwr_not_built') }}</p>
-          <p v-else-if="rwrRes.error" class="stale">{{ t('web.analysis.rwr_fail', { err: rwrRes.error }) }}</p>
-          <template v-else-if="rwrRes.ok">
-            <p class="hint-line">
-              {{ t('web.analysis.rwr_meta', { n: rwrRes.n_iter,
-                                              conv: rwrRes.converged ? t('web.analysis.converged') : t('web.analysis.not_converged'),
-                                              in: rwrRes.coverage?.seed_in_lcc ?? 0, total: rwrRes.coverage?.seed_total ?? 0 }) }}
-              {{ rwrRes.cached ? t('web.analysis.cached_hit') : '' }}
-            </p>
-            <p v-if="rwrRes.enrichment && rwrRes.enrichment.z != null" class="hint-line"
-               :class="{ good: rwrRes.enrichment.p != null && rwrRes.enrichment.p < 0.05 }">
-              {{ t('web.analysis.rwr_enrich', {
-                n: rwrRes.enrichment.n_annotated, z: fmt(rwrRes.enrichment.z),
-                p: fmt(rwrRes.enrichment.p, 4),
-                sig: rwrRes.enrichment.p != null && rwrRes.enrichment.p < 0.05
-                  ? t('web.analysis.sig_yes') : t('web.analysis.sig_no') }) }}
-            </p>
-            <div v-if="rwrNonSeed.length" class="tbl-wrap">
-              <table class="tbl">
-                <thead><tr><th>gene</th><th>score</th><th v-if="'annotated' in rwrNonSeed[0]">{{ t('web.analysis.th_annot') }}</th></tr></thead>
-                <tbody>
-                  <tr v-for="r in rwrNonSeed" :key="String(r.gene)">
-                    <td>{{ r.gene }}</td><td>{{ fmt(r.score, 6) }}</td>
-                    <td v-if="'annotated' in r">{{ r.annotated ? '✓' : '' }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <p v-else class="hint-line">{{ t('web.analysis.rwr_empty') }}</p>
-            <details v-if="rwrSeeds.length" class="fold">
-              <summary class="hint-line">{{ t('web.analysis.seeds_fold', { n: rwrSeeds.length }) }}</summary>
-              <div class="tbl-wrap">
-                <table class="tbl">
-                  <thead><tr><th>gene</th><th>score</th></tr></thead>
-                  <tbody><tr v-for="r in rwrSeeds" :key="String(r.gene)"><td>{{ r.gene }}</td><td>{{ fmt(r.score, 6) }}</td></tr></tbody>
-                </table>
-              </div>
-            </details>
-          </template>
-        </template>
-      </details>
-    </section>
+    <!-- RWR(有结果且 names 模式才渲染;空网络时 rwr={} 整块不出现) -->
+    <template v-if="rwr && Object.keys(rwr).length && ppi.params[0] === 'names'">
+      <AnalysisRwrSection :rwr="rwr" />
+    </template>
+
+    <!-- 多方法一致性:独立组件,种子来源随本次分析(names=疾病靶点全集/genes=基因列表),
+         产物落运行目录自动进下载列表;填入按钮走 fill 事件写表单,默认不替换 -->
+    <ConsensusPanel v-if="ppi" :ppi="ppi" :mode="mode" :drug="drug" :disease="disease"
+                    :genes-text="genesText" :run-key="runKey"
+                    @fill="fillFromConsensus" @saved="consensusSaved" />
 
     <!-- 富集 -->
     <section class="sec">
@@ -528,121 +369,20 @@ onMounted(() => {
       </template>
     </section>
 
-    <!-- GSEA -->
-    <section v-if="ppi.params[0] === 'names'" class="sec">
-      <details class="fold">
-        <summary class="sec-title fold-title">{{ t('web.analysis.sec_gsea') }}</summary>
-        <div class="lv-group">
-          <button class="lv" :class="{ on: gseaSide === 'drug' }" @click="gseaSide = 'drug'">{{ t('web.analysis.gsea_side_drug') }}</button>
-          <i class="lv-sep">/</i>
-          <button class="lv" :class="{ on: gseaSide === 'disease' }" @click="gseaSide = 'disease'">{{ t('web.analysis.gsea_side_disease') }}</button>
-        </div>
-        <button class="bar-btn" :disabled="gseaDone || paramsStale || gseaJob.running.value"
-                @click="gseaSide && gseaJob.run(api.rerunGsea(gseaSide, drug, disease, ppi.prefix), { doneText: t('web.analysis.gsea_done_text') })">
-          {{ gseaJob.running.value ? t('web.analysis.rerunning') : (gseaDone ? t('web.analysis.gsea_has_result') : t('web.analysis.gsea_rerun')) }}
-        </button>
-        <p v-if="gseaJob.running.value" class="hint-line">{{ gseaJob.text.value || t('web.analysis.rerunning') }}</p>
-        <p v-if="gseaJob.error.value" class="notice err">{{ t('web.analysis.gsea_done_text') }}:{{ gseaJob.error.value }}</p>
-        <template v-if="gseaRes">
-          <p v-if="gseaRes.reason === 'insufficient_input'" class="stale">{{ t('web.analysis.gsea_insufficient') }}</p>
-          <p v-else-if="gseaRes.reason === 'request_failed'" class="stale">{{ t('web.analysis.gsea_req_failed') }}</p>
-          <p v-else-if="!gseaRes.rows.length" class="hint-line">{{ t('web.analysis.gsea_empty') }}</p>
-          <template v-else>
-            <img v-if="art(`gsea_${gseaSide}_png`)" class="fig-img"
-                 :src="artifactsUrl(art(`gsea_${gseaSide}_png`) ?? '')" :alt="`GSEA ${gseaSide}`" />
-            <div class="tbl-wrap">
-              <table class="tbl">
-                <thead><tr><th>term_name</th><th>NES</th><th>adj_p</th></tr></thead>
-                <tbody>
-                  <tr v-for="(r, i) in gseaRes.rows" :key="i">
-                    <td>{{ r.Term ?? r.term_name ?? r.Name }}</td>
-                    <td>{{ fmt(r.NES ?? r.nes, 3) }}</td>
-                    <td>{{ fmt(r['FDR q-val'] ?? r.fdr_q_value ?? r.adj_p ?? r['FDR p-val'], 4) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </template>
-        </template>
-      </details>
-    </section>
+    <!-- GSEA(names 模式渲染条件在壳层) -->
+    <template v-if="ppi.params[0] === 'names'">
+      <AnalysisGseaSection :gsea="ppi.gsea" :artifacts="artifacts" :params-stale="paramsStale"
+                           :drug="drug" :disease="disease" :prefix="ppi.prefix"
+                           @done="onGseaDone" @running="v => gseaRerunning = v" />
+    </template>
 
     <!-- 模块 -->
-    <section class="sec">
-      <details class="fold" open>
-        <summary class="sec-title fold-title">{{ t('web.analysis.sec_modules') }}</summary>
-        <button class="bar-btn" :disabled="paramsStale || modsJob.running.value"
-                @click="modsJob.run(api.rerunModules(ppi.directory_rel, ppi.prefix), { doneText: t('web.analysis.modules_done_text') })">
-          {{ modsJob.running.value ? t('web.analysis.rerunning') : t('web.analysis.modules_rerun') }}
-        </button>
-        <p v-if="modsJob.running.value" class="hint-line">{{ modsJob.text.value || t('web.analysis.rerunning') }}</p>
-        <p v-if="modsJob.error.value" class="notice err">{{ t('web.analysis.modules_done_text') }}:{{ modsJob.error.value }}</p>
-        <p v-if="ppi.modules && !ppi.modules.summary.length" class="hint-line">
-          {{ t('web.analysis.modules_empty') }}
-        </p>
-        <p v-if="ppi.modules?.summary.length" class="hint-line">
-          {{ t('web.analysis.modules_summary_title') }}<template v-if="ppi.modules.hidden_single">
-            · {{ t('web.analysis.modules_hidden', { n: ppi.modules.hidden_single }) }}</template>
-        </p>
-        <div v-if="ppi.modules?.summary.length" class="tbl-wrap">
-          <table class="tbl">
-            <thead><tr><th>module_id</th><th>size</th><th>avg_degree</th><th>genes_preview</th></tr></thead>
-            <tbody>
-              <tr v-for="r in ppi.modules.summary" :key="String(r.module_id)">
-                <td>{{ r.module_id }}</td><td>{{ r.size }}</td><td>{{ r.avg_degree }}</td><td>{{ r.genes_preview }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <template v-if="ppi.modules?.enr_rows?.length">
-          <h4 class="sub-sec">{{ t('web.analysis.mod_enr_title') }}</h4>
-          <p class="hint-line">
-            {{ t('web.analysis.mod_enr_stats', { total: ppi.modules.enr_total, mods: ppi.modules.enr_modules }) }}
-            <a v-if="art('module_enrichment_csv')" class="bar-btn"
-               :href="artifactsUrl(art('module_enrichment_csv') ?? '', true)">{{ t('web.analysis.dl_full_csv') }}</a>
-          </p>
-          <div class="tbl-wrap">
-            <table class="tbl">
-              <thead>
-                <tr><th>module_id</th><th>source</th><th>term_id</th><th>term_name</th>
-                    <th>adj_p</th><th>intersection</th><th>query_size</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="(r, i) in ppi.modules.enr_rows" :key="i">
-                  <td>{{ r.module_id }}</td><td>{{ r.source }}</td><td>{{ r.term_id }}</td>
-                  <td>{{ r.term_name }}</td><td>{{ fmt(r.adjusted_p_value, 4) }}</td>
-                  <td>{{ r.intersection_size }}</td><td>{{ r.query_size }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </template>
-        <p v-if="ppi.modules?.no_sig?.length" class="hint-line">
-          {{ t('web.analysis.modules_no_sig', { names: ppi.modules.no_sig.join(', ') }) }}
-        </p>
-        <p v-if="ppi.modules?.failures?.length" class="stale">
-          {{ t('web.analysis.modules_failures', { n: ppi.modules.failures.length }) }}
-        </p>
-      </details>
-    </section>
+    <AnalysisModulesSection :modules="ppi.modules" :params-stale="paramsStale"
+                            :directory-rel="ppi.directory_rel" :prefix="ppi.prefix"
+                            @done="onModulesDone" @running="v => modsRerunning = v" />
 
     <!-- 下载区 -->
-    <section class="sec">
-      <details class="fold">
-        <summary class="sec-title fold-title">{{ t('web.analysis.dl_title', { n: downloadItems.length }) }}</summary>
-        <button class="bar-btn" @click="zipWholeDirectory">{{ t('web.analysis.dl_whole', { name: `${dirName}.zip` }) }}</button>
-        <ul class="dl-list">
-          <li v-for="d in downloadItems" :key="d.rel" class="dl-row">
-            <div class="dl-main">
-              <span class="dl-desc">{{ dlDesc(d.label) }}</span>
-              <span class="dl-name">{{ d.rel }}</span>
-            </div>
-            <a class="mini" :href="artifactsUrl(d.rel, true)">{{ t('web.common.download') }}</a>
-          </li>
-        </ul>
-        <p class="hint-line">{{ t('web.analysis.dl_hint', { dir: ppi.directory_rel }) }}</p>
-      </details>
-    </section>
+    <AnalysisDownloadSection :files="ppi.files" :directory-rel="ppi.directory_rel" :flash="flash" />
   </div>
 </template>
 
@@ -850,20 +590,6 @@ onMounted(() => {
   letter-spacing: 0.14em;
   color: var(--c-ink);
 }
-.fold {
-  border: none;
-}
-.fold-title {
-  cursor: pointer;
-  list-style: none;
-}
-.fold-title::before {
-  content: '› ';
-  color: var(--c-quiet);
-}
-.fold[open] .fold-title::before {
-  content: '⌄ ';
-}
 .tbl-wrap {
   max-height: 420px;
   overflow: auto;
@@ -898,11 +624,6 @@ onMounted(() => {
   margin-top: 12px;
   background: var(--c-panel);
 }
-.fig-img {
-  max-width: 100%;
-  margin-top: 12px;
-  border: 1px solid var(--c-line-soft);
-}
 .bar-btn {
   border: none;
   background: none;
@@ -933,6 +654,11 @@ onMounted(() => {
   gap: 14px;
   padding: 8px 2px;
   border-bottom: 1px solid var(--c-rowline);
+}
+/* 无友好名映射的文件:文件名暗淡斜体显示(可见但明确"未登记",提示维护者补映射) */
+.dl-name.unknown {
+  color: var(--c-ink3);
+  font-style: italic;
 }
 /* dl-list/dl-main/dl-desc/dl-name 已提升为全局样式(styles/screen.css) */
 .notice.err {

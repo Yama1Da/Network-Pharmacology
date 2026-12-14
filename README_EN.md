@@ -23,27 +23,63 @@ the CLI supports batch tabulation, but does not produce figures.
   the filter conditions are user-adjustable.
 - **PPI network**: builds protein–protein interaction networks based on STRING
   (v12.0 by default; the data version is switchable in Settings), with topology analysis
-  identifying MCC core targets and multiple visualization styles.
+  identifying MCC core targets, optional Louvain module detection (with module
+  enrichment, off by default), and multiple visualization styles.
 - **Target prioritization**: caches the full STRING network locally as a background
   interactome, supporting proximity Z-score and network-wide RWR ranking; one-click build
-  on the Data Management page, with mirror/official dual-source fallback and segmented
-  concurrent downloads.
-- **Enrichment analysis**: GO / KEGG pathway enrichment; automatically falls back to
-  Enrichr when g:Profiler fails. Both sources have circuit-breaker degradation and
-  automatic recovery, and when both are unavailable the page shows a
-  "automatic retry in about X minutes" notice.
+  on the Background Databases page, with mirror/official dual-source fallback and
+  segmented concurrent downloads.
+- **Enrichment analysis**: GO / KEGG over-representation analysis; automatically falls
+  back to Enrichr when g:Profiler fails. Both sources have circuit-breaker degradation
+  and automatic recovery, and when both are unavailable the page shows an
+  "automatic retry in about X minutes" notice. GSEA ranked enrichment (prerank) is also
+  supported: ranked, scored gene lists from the drug / disease sides test for an overall
+  pathway shift, with gene sets from local Enrichr GMT files (MSigDB Hallmark / KEGG;
+  downloaded once online, then reused offline).
 - **Molecular docking**: integrates AutoDock Vina, with RDKit + Meeko for automatic
   ligand preparation, built-in 3D result viewing, and focused-pocket display
-  (surroundings dimmed).
+  (surroundings dimmed); docking results can be starred and managed on the
+  "Starred Docking Results" page with whole-directory packaging for download.
 - **Expression profiles and ML consensus screening**: searches and downloads GEO disease
   expression datasets, automatically performs differential expression analysis (DEG),
   then cross-screens with six algorithms — LASSO / Elastic Net / Ridge / SVM-RFE /
   Random Forest + Boruta / XGBoost — with consensus scoring + CV-ROC evaluation, and
   intersects the result with the platform-ranked targets to output a wet-lab priority
   shortlist.
+- **Network-separation synergy prediction**: takes two drugs plus a
+  disease; the Menche 2015 network separation score s_AB classifies the two
+  drug target modules as "overlapping (co-located) / separated (complementary)",
+  with degree-matched permutation significance, and stratified Top-K rankings
+  for each type. Pair results carry per-drug exposure-reachability tiers and a
+  high-confidence flag.
+- **Target concentration reachability**: mirrors the open
+  pharmacokinetics database PK-DB and computes R = free Cmax ÷ target activity
+  in three tiers (reachable / partially reachable / unreachable); "exposure
+  unknown" is always labeled explicitly and never merged into unreachable.
+  Tier weights w(R) adjust target priority rankings, with a
+  "before vs after exposure constraint" comparison.
+- **Disease module multi-algorithm consistency**: RWR / DIAMOnD /
+  neighbor expansion run in parallel, with Borda average-rank consensus and a
+  "captured by ≥k methods" consistency flag; permutation-test significance is
+  attached to every method and the consensus, backed by a leave-one-out
+  back-test benchmark.
+- **Background tasks and task center**: minute-scale long tasks (source refreshes,
+  background interactome builds, etc.) run in background threads with visualized
+  progress; a floating task center shows running / pending-review counts in real time,
+  pops a notification on completion, keeps results for 10 minutes, and "View result"
+  returns to the page and backfills automatically.
+- **Query history ledger**: drug / disease query names that once succeeded in dual-source
+  integration are recorded automatically and reused in the input dropdowns of the
+  analysis, synergy, and ML screening pages; exportable / importable via data transfer,
+  merged by name.
+- **Data transfer**: one-click zip export on the Settings page (analysis products,
+  docking stars, GEO screening results, UI settings, query history); two-phase import —
+  parse and validate first, then decide overwrite / skip / rename item by item; secrets
+  never go into the package.
 - **Engineering**: request-level caching, local DisGeNET rate limiting (within the
   academic quota), enrichment dual-source circuit breaking, bilingual Chinese/English UI,
-  daily rolling logs, and a target data management page.
+  daily rolling logs, a target data management page, and real local-cache data-scale
+  statistics in the home-page footer.
 
 ## Requirements
 
@@ -61,6 +97,10 @@ environment and install them on first run. Minimum requirements:
   Fill it in on the web Settings page and it is saved to `WY/API.env` automatically.
   The project also works without it — only the DisGeNET target table stays empty, all
   other data sources are unaffected
+- An [NCBI](https://www.ncbi.nlm.nih.gov/account/) API key (optional): GEO searches go
+  through E-utilities — 3 requests/s without a key, 10 requests/s with the free
+  registered key. Fill it in on the Settings page the same way; without it nothing
+  breaks, searches are just one notch slower
 
 ## Quick Start
 
@@ -117,15 +157,20 @@ npap --help                 # see "Command-Line Batch Analysis (CLI)" below
 1. **Start an analysis on the home page**: enter a drug name and a disease name
    (the default example is metformin and Type 2 diabetes mellitus; only English disease
    names are supported for now), then click "Analyze". The program queries the four
-   data sources concurrently.
+   data sources concurrently; queried names enter the ledger automatically and can then
+   be reused directly from the input dropdowns on every page.
 2. **Review the target overview**: once the analysis finishes, the page shows the number
    of drug / disease / shared targets along with a Venn diagram. Expand the collapsible
    panels to view per-source target detail tables (sorted by source count and score).
-3. **Data management**: open it from the "Data Management" menu at the top-left to view,
-   add, remove, or correct the fetched disease and drug targets. The same page builds
-   the background interactome in one click (a prerequisite for proximity / RWR analyses).
-4. **Data network**: build a STRING interaction network from the integrated targets
-   (multiple visualization styles available) and run GO / KEGG enrichment analysis.
+3. **Target information management**: on the Drug / Disease Target Information
+   Management pages under the "Source Information Management" menu, view, add, remove,
+   or correct the fetched targets; the "Background Databases" page builds the background
+   interactome in one click (a prerequisite for proximity / RWR analyses).
+4. **Data Network Pharmacology Analysis**: build a STRING interaction network from the
+   integrated targets (multiple visualization styles and optional Louvain module
+   detection), run GO / KEGG enrichment and GSEA ranked enrichment, and produce
+   proximity / RWR rankings, before-vs-after exposure constraint comparisons, and
+   disease module multi-method consensus.
 5. **Molecular docking**: select core targets for AutoDock Vina docking and inspect the
    3D binding poses and focused-pocket view online.
 6. **Expression profiles and ML consensus screening** (optional): search and select a
@@ -136,7 +181,8 @@ npap --help                 # see "Command-Line Batch Analysis (CLI)" below
    top-right; the gear button at the bottom-left adjusts analysis parameters (e.g.,
    target filter thresholds) and the STRING data version — when STRING releases a new
    version, just change the version number in Settings and rebuild the background
-   network, with no program update needed.
+   network, with no program update needed. The same page hosts the "Data transfer"
+   section for one-click export / import of all personal data.
 
 All intermediate results are cached automatically (see `WY/config.py`): target pulls from
 the four databases share a unified 60-day cache (upstream release cycles range from about
@@ -152,65 +198,25 @@ web UI: analyses the web has already run return instantly in the CLI, and thresh
 changed in the web UI apply to the CLI automatically. The CLI targets batch tabulation;
 it does not plot and does not dock — paper figures come from the web UI.
 
+Quick taste:
+
 ```bash
 cd WY
 source .venv/bin/activate   # Windows: .venv\Scripts\activate (the launcher created the env)
-
-# Single-step commands: each writes CSV/JSON files into --out (default ./results;
-# set CLI_RESULTS_DIR in API.env once for a permanent output directory)
-python cli.py targets   --drug aspirin --disease "colorectal cancer"   # targets from 4 sources
-python cli.py ppi       --genes genes.txt                              # STRING network + MCC core targets
-python cli.py enrich    --genes common_targets.csv [--pvalue 0.05] [--sources GO:BP,KEGG]
-python cli.py proximity --drug aspirin --disease "colorectal cancer"   # proximity Z-score
-python cli.py rwr       --seeds core_targets.csv                       # network-wide RWR ranking
-
-# Full pipeline for one pair: one result subdirectory + summary.json (parameter snapshot
-# and per-step status, fully traceable)
-python cli.py analyze --drug aspirin --disease "colorectal cancer"
-
-# Batch: pairs.csv must contain 'drug' and 'disease' columns, one pair per row;
-# one subdirectory per pair + batch_summary.csv
-python cli.py batch --pairs pairs.csv --out results
-python cli.py batch --pairs pairs.csv --out results --resume   # checkpoint resume
+python cli.py analyze --drug aspirin --disease "colorectal cancer"   # full pipeline, one pair
+python cli.py batch --pairs pairs.csv --out results --resume         # many pairs + resume
+python cli.py modules --genes BRCA1,TP53,PTEN --out results          # disease module three-method consensus
+python cli.py synergy --input pairs.csv --out results                # synergy batch
 ```
 
-- **Exit codes**: 0 when everything succeeds, 1 when anything fails; failure reasons are
-  printed directly (results are never silently incomplete). A single failed pair never
-  aborts the batch, and `--resume` skips pairs that already succeeded and retries failed
-  ones.
-- **Gene lists** are interchangeable across `--genes` (`ppi`/`enrich`) and `--seeds`
-  (`rwr`), in any of three forms: a .txt with one gene per line (`#` comments allowed),
-  a .csv (auto-detects the `gene`/`approvedSymbol` column), or a comma-separated literal
-  list. `targets`/`proximity`/`analyze`/`batch` take drug/disease names only; the two
-  groups connect through the produced files (e.g.
-  `enrich --genes common_targets.csv`).
-- proximity / RWR require the background interactome: when it is missing they are skipped
-  with a notice and never trigger the large download automatically.
-- English disease names only; run batches sequentially — do not start multiple batch
-  processes at once.
-- `python cli.py serve` starts the web server directly (and opens the browser).
-
-**Install as a global `npap` command (optional)**:
-
-```bash
-cd WY
-pip install -e ..        # -e (editable) is required: caches/logs/API.env are all resolved
-                         # relative to the WY/ source directory; a regular install would
-                         # write them into site-packages
-npap --help              # the entry script lands in the env's Scripts\ (Windows) or bin/
-```
-
-After installing, `npap` is available in any directory while the environment is active
-(identical on all three platforms); to use it without activation, add the environment's
-`Scripts\` (Windows) or `bin/` (Linux/macOS) directory to PATH. For global use, set
-`CLI_RESULTS_DIR` in `API.env` once; otherwise, without `--out`, results land in the
-`results` folder under the current directory.
+**Full command reference — see the dedicated manual:
+[documents/CLI_Manual_en.md](documents/CLI_Manual_en.md)**
 
 ## Configuration
 
 | File           | Purpose                                                                                                                                               |
 |----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `WY/API.env`   | Secrets and local machine paths (`DisGeNET_API_KEY`, `VINA_DIR`, `OBABEL_DIR`, `CLI_RESULTS_DIR`); not committed to git                                  |
+| `WY/API.env`   | Secrets and local machine paths (`DisGeNET_API_KEY`, `NCBI_API_KEY`, `VINA_DIR`, `OBABEL_DIR`, `CLI_RESULTS_DIR`); not committed to git                                  |
 | `WY/config.py` | Data source URLs, rate limits/retries, circuit-breaker cooldown ladders, cache TTL, target filter thresholds, STRING version and download concurrency |
 
 For behavior changes see `WY/config.py`; for secrets see `WY/API.env`.
@@ -242,30 +248,42 @@ For behavior changes see `WY/config.py`; for secrets see `WY/API.env`.
   `--out` > `CLI_RESULTS_DIR` (in `WY/API.env` or a system environment variable of the
   same name) > the `results` folder in the current directory; `--out` still overrides for
   a single run.
+- **Can't download CancerMine's `cancermine_collated.tsv`?** The Zenodo domain suffers
+  DNS pollution in mainland China and is often unreachable, so fetch the file yourself
+  via a relay service / proxy / domestic mirror / hosts-file override to download
+  `cancermine_collated.tsv`.
 
 ## Project Structure
 
 ```
 WY/
 ├── api/                    # FastAPI entry: /api endpoints split per page (__init__ assembly + route modules) + hosts web/dist
-├── cli.py                  # CLI entry: serve / targets / ppi / enrich / proximity / rwr / analyze / batch
+├── cli.py                  # CLI entry: serve / targets / ppi / enrich / proximity / rwr / analyze / batch / modules / synergy (manual in documents/)
 ├── config.py               # All tunable parameters (paths, rate limits/retries, cache TTL, filter thresholds, STRING version)
 ├── env_discovery.py        # Vina / Open Babel executable discovery
 ├── API.env                 # Secrets and local paths (not committed; auto-created on first save in Settings)
 ├── core/                   # Domain and orchestration layer, no UI framework dependencies
 │   ├── targets / sources / chembl / dgidb / disgenet / opentargets
-│   │                       #   four-source fetching and integrated noise reduction
-│   ├── ppi / enrichment    #   STRING network, GO/KEGG enrichment (dual-source circuit breaking)
+│   │                       #   four-source fetching, integrated noise reduction, query history ledger
+│   ├── ppi / enrichment / enrichment_gsea / disease_modules
+│   │                       #   STRING network, GO/KEGG enrichment (dual-source circuit breaking), GSEA, disease modules
 │   ├── interactome / network_algorithms    #   background interactome, proximity / RWR
-│   ├── docking / docking_session           #   AutoDock Vina docking
+│   ├── docking / docking_session / docking_3d / docking_interactions
+│   │                       #   AutoDock Vina docking, 3D views, interaction analysis
 │   ├── geo / expression / ml_screening / ml_pipeline / ml_results
 │   │                       #   GEO expression profiles + ML consensus screening
-│   ├── management / jobs / analysis / files  #   data-management orchestration, background jobs, result files
+│   ├── synergy / pk_mirror / reachability / reach_compare
+│   │                       #   separation-based synergy prediction, PK-DB mirror, exposure reachability and before/after comparison
+│   ├── management / jobs / analysis / files / transfer / query_history
+│   │                       #   data-management orchestration, background jobs, result files, data transfer
 │   └── http_client / caching / logging_setup / text_utils  # infrastructure
 ├── web/                    # TS + Vue 3 frontend source (Vite build; dist/ hosted by api/)
 ├── i18n/                   # Chinese/English dictionaries and lookup API
-├── tools/                  # Standalone tools: build_interactome / geo_ml_screen / net_block / export_i18n_json
-├── benchmark/              # Benchmarks: LIT-PCBA / cross-dataset robustness / ML scale / recovery
+├── tools/                  # Standalone tools: build_interactome / geo_ml_screen / net_block /
+│                           #   export_i18n_json / build_pancancer_module / dailymed_curate
+├── benchmark/              # Benchmarks: LIT-PCBA / DrugComb / disease-module leave-one-out /
+│                           #   reachability calibration / shortlist disease relevance /
+│                           #   ML scale and ablation / cross-dataset robustness / recovery
 └── Static/                 # Runtime caches and analysis results
 ```
 
@@ -293,10 +311,10 @@ pytest -p WY.tools.net_block      # network-blocking audit: blocks non-loopback 
 - External data sources (DGIdb / DisGeNET / ChEMBL / Open Targets / STRING / g:Profiler /
   Enrichr / GEO) are all stubbed, and writes are sandboxed by `tests/conftest.py`: no API
   quota is consumed and the real `Static/` caches are untouched.
-- Background interactome build: prefer the one-click build on the Data Management page,
-  or run `WY/tools/build_interactome.py`.
-- Docking benchmark validation: `WY/benchmark/lit_pcba_benchmark.py` (other benchmark
-  scripts live in the same directory).
+- Background interactome build: prefer the one-click build on the Background Databases
+  page, or run `WY/tools/build_interactome.py`.
+- Benchmark scripts live in `WY/benchmark/`: docking (LIT-PCBA), synergy prediction
+  (DrugComb), disease modules (leave-one-out), reachability calibration, and more.
 
 ## Disclaimer
 

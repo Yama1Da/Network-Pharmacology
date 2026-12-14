@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 应用骨架:顶栏导航 / 入场幕布 / 呼吸细环 / 页脚(家族设计语言,样式见 styles/screen.css)
- * + hash 路由(未知 hash 走兜底页,不再空白)。 */
+ * + hash 路由(未知 hash 走兜底页,避免白屏)。 */
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from './api'
@@ -17,28 +17,34 @@ import MlResultsView from './views/MlResultsView.vue'
 import LogsView from './views/LogsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import SourcesView from './views/SourcesView.vue'
+import SynergyView from './views/SynergyView.vue'
+import SynergyResultsView from './views/SynergyResultsView.vue'
+import TaskCenter from './components/TaskCenter.vue'
 
 const { t, locale } = useI18n()
 
-/* 下拉导航:分组名/条目名复用旧版 popover 词典(app.*),分组方式与 Streamlit 版一致。
- * 收藏 / ML 结果 / 数据管理三个从属页退出顶栏,入口移到各自宿主页(Docking/Ml/Analysis)。 */
+/* 下拉导航:分组名/条目名走 web.nav.* 词典。
+ * 收藏 / ML 结果 / 分析产物目录为从属页,入口在各自宿主页顶部(Docking/Ml/Analysis);
+ * 背景数据库是来源数据,入信息来源管理组。 */
 interface NavItem { route: string; label: string }
 interface NavGroup { key: string; label: string; items: NavItem[] }
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    key: 'source', label: 'app.popover_source', items: [
-      { route: 'drug-sources', label: 'app.btn_drug_mgmt' },
-      { route: 'disease-sources', label: 'app.btn_disease_mgmt' },
-      { route: 'ppi', label: 'app.btn_ppi_info' },
-      { route: 'enrichment', label: 'app.btn_enrichment_info' }
+    key: 'source', label: 'web.nav.group_sources', items: [
+      { route: 'drug-sources', label: 'web.nav.drug_sources' },
+      { route: 'disease-sources', label: 'web.nav.disease_sources' },
+      { route: 'ppi', label: 'web.nav.ppi_info' },
+      { route: 'enrichment', label: 'web.nav.enrichment_info' },
+      { route: 'data', label: 'web.nav.interactome_db' }
     ]
   },
   {
-    key: 'validation', label: 'app.popover_docking', items: [
-      { route: 'analysis', label: 'app.btn_data_network' },
-      { route: 'docking', label: 'app.btn_molecular_docking' },
-      { route: 'ml', label: 'app.btn_expression_ml' }
+    key: 'validation', label: 'web.nav.group_analysis', items: [
+      { route: 'analysis', label: 'web.nav.network_analysis' },
+      { route: 'docking', label: 'web.nav.docking' },
+      { route: 'ml', label: 'web.nav.geo_ml' },
+      { route: 'synergy', label: 'web.nav.synergy' }
     ]
   }
 ]
@@ -171,8 +177,13 @@ onBeforeUnmount(() => {
       <CollectionView v-else-if="route === 'stars'" kind="stars" :kicker="t('web.collection.stars_kicker')"
                       :title="t('web.collection.stars_title')" :sub="t('web.collection.stars_sub')" />
       <DataView v-else-if="route === 'data'" />
+      <CollectionView v-else-if="route === 'artifacts'" kind="downloads"
+                      :kicker="t('web.collection.dl_kicker')" :title="t('web.collection.dl_title')"
+                      :sub="t('web.collection.dl_sub')" />
       <MlView v-else-if="route === 'ml'" />
       <MlResultsView v-else-if="route === 'ml-results'" />
+      <SynergyView v-else-if="route === 'synergy'" />
+      <SynergyResultsView v-else-if="route === 'synergy-results'" />
       <SettingsView v-else-if="route === 'settings'" />
       <!-- 未知 hash 兜底:书签过期 / 手改地址时不至于白屏 -->
       <div v-else class="notfound">
@@ -186,6 +197,10 @@ onBeforeUnmount(() => {
     <footer class="foot">
       <span>{{ t('web.app.foot') }}</span>
     </footer>
+
+    <!-- 任务中心悬浮胶囊:贴右缘缝隙/弹出/面板三态,跨页跟踪全部长任务(见组件头注)。
+         ready = 入场幕布播完——任务中心不参与开场动画 -->
+    <TaskCenter v-if="ready" />
   </div>
 </template>
 

@@ -11,6 +11,7 @@ zip 炸弹防护/与现有数据的冲突检测),前端逐条让用户决策(覆
 """
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -19,16 +20,19 @@ import uuid
 import zipfile
 from datetime import datetime
 
+logger = logging.getLogger(__name__)
+
 # 导出包名与包内 manifest 的固定形态;导入端按它识别"本程序导出的包"
 EXPORT_FILE_RE = re.compile(r"^npap_export_\d{8}_\d{6}\.zip$")
 MANIFEST_NAME = "manifest.json"
 MANIFEST_VERSION = 1
-# 目录集合类范围;ui_settings 是单文件范围,单独处理
-DIR_KINDS = ("analysis", "star", "geo")
-ALL_SCOPES = (*DIR_KINDS, "ui_settings")
-# analysis 范围排除 downloads 根下的三个产物区目录(各自是独立范围);
-# 目录名与 config.py 中 MD_RESULT_DIR/MD_STAR_DIR/GEO_RESULT_DIR 的字面量一致,写死防漂移
-_ANALYSIS_EXCLUDES = ("MDresult", "star", "GEOresult")
+# 目录集合类范围;ui_settings 是单文件范围,单独处理。ppi/synergy 各自锚定
+# downloads 下的专属产物目录,按单条结果列条目,与 star/geo 粒度一致。
+DIR_KINDS = ("ppi", "synergy", "star", "geo")
+ALL_SCOPES = (*DIR_KINDS, "ui_settings", "query_history")
+# 旧版导出包的条目 kind:analysis=downloads 根整目录打包。仅在导入侧
+# 认识(manifest 校验/落盘映射),导出范围里已不存在。
+_LEGACY_KINDS = ("analysis",)
 
 _SESSIONS: dict[str, dict] = {}
 
@@ -50,24 +54,29 @@ def _scope_root(kind: str) -> str:
     """范围 kind → 磁盘根目录;导入落盘与导出收集共用同一映射。"""
     from WY import config
 
-    if kind == "analysis":
-        return config.DOWNLOADS_DIR
+    if kind == "ppi":
+        return os.path.join(config.DOWNLOADS_DIR, "ppi-results")
+    if kind == "synergy":
+        return os.path.join(config.DOWNLOADS_DIR, "synergy-results")
     if kind == "star":
         return config.MD_STAR_DIR
     if kind == "geo":
         return config.GEO_RESULT_DIR
+    if kind == "analysis":   # 旧版包:条目直接挂在 downloads 根(如 ppi-results)
+        return config.DOWNLOADS_DIR
     raise TransferError(f"unknown scope kind: {kind!r}")
 
 
 def list_scope_items(kind: str) -> list[str]:
-    """列出某范围内可导出的条目名(仅目录,隐藏项跳过,与 files._list_to_table 同口径)。"""
+    """列出某范围内可导出的条目名(仅目录,隐藏项跳过)。ppi/synergy 根目录下
+    即单条结果,与 star/geo 同粒度;此口径仅服务导出/导入,与集合页
+    files._list_to_table 的列目录展示无共享代码。"""
     root = _scope_root(kind)
     if not os.path.isdir(root):
         return []
-    excludes = _ANALYSIS_EXCLUDES if kind == "analysis" else ()
     return sorted(
         n for n in os.listdir(root)
-        if not n.startswith(".") and n not in excludes
+        if not n.startswith(".")
         and os.path.isdir(os.path.join(root, n))
     )
 
@@ -117,6 +126,9 @@ def _is_env_file(name: str) -> bool:
 def build_export_bundle(scopes, out_path: str, progress=None) -> dict:
     """把选定范围打包为 zip(根放 manifest,可选 ui_settings.json,条目在 items/<kind>/下)。
 
+    compresslevel=1:deflate 快速档——结果内容以文本+已压缩数据为主,较缺省
+    level 6 实测约 2~3 倍提速,压缩比损失很小(0.53→约0.56)。进度按累计字节
+    回调,大包也能平滑推进(粗粒度回调会让进度条长时间停格)。
     progress(fraction, text) 供 job 进度回调;返回统计供 job result 与前端提示。"""
     from WY import config
 
@@ -130,45 +142,67 @@ def build_export_bundle(scopes, out_path: str, progress=None) -> dict:
     dir_scopes = [k for k in DIR_KINDS if k in scopes]
     planned = {kind: list_scope_items(kind) for kind in dir_scopes}
     has_ui = "ui_settings" in scopes and os.path.isfile(config.UI_SETTINGS_FILE)
-    if not any(planned.values()) and not has_ui:
+    # 查询历史台账:单文件范围(同 ui_settings 模式);空台账视为无物可导
+    from .query_history import export_blob
+
+    qh_blob = export_blob() if "query_history" in scopes else None
+    has_qh = qh_blob is not None
+    if not any(planned.values()) and not has_ui and not has_qh:
         raise TransferError("nothing to export in selected scopes")
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     items: list[dict] = []
     ui_exported = False
-    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
-
-        def add_file(path: str, arcname: str) -> None:
-            if _is_env_file(arcname):
-                return  # 双保险:密钥文件绝不进包
-            zf.write(path, arcname)
-
-        for i, kind in enumerate(dir_scopes):
-            names = planned[kind]
-            for name in names:
-                root = os.path.join(_scope_root(kind), name)
-                for r, _, files in os.walk(root):
-                    for fn in files:
-                        fp = os.path.join(r, fn)
-                        rel = os.path.relpath(fp, root).replace(os.sep, "/")
-                        add_file(fp, f"items/{kind}/{name}/{rel}")
-                items.append({"kind": kind, "name": name})
-            if progress is not None:
-                progress(fraction=(i + 1) / (len(dir_scopes) + 1),
-                         text=f"packing {kind}: {len(names)} item(s)")
+    # 先预算全部待写文件:进度分母按字节算;密钥文件在预算期就排除,与写入同口径
+    plan_files: list[tuple[str, str]] = []
+    for kind in dir_scopes:
+        for name in planned[kind]:
+            root = os.path.join(_scope_root(kind), name)
+            for r, _, files in os.walk(root):
+                for fn in files:
+                    fp = os.path.join(r, fn)
+                    rel = os.path.relpath(fp, root).replace(os.sep, "/")
+                    arcname = f"items/{kind}/{name}/{rel}"
+                    if _is_env_file(arcname):
+                        logger.debug("导出排除密钥文件: %s", arcname)
+                        continue  # 双保险:密钥文件绝不进包
+                    plan_files.append((fp, arcname))
+            items.append({"kind": kind, "name": name})
+    total_bytes = sum(os.path.getsize(fp) for fp, _ in plan_files)
+    written_bytes = 0
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED,
+                         compresslevel=1) as zf:
+        for fp, arcname in plan_files:
+            zf.write(fp, arcname)
+            written_bytes += os.path.getsize(fp)
+            if progress is not None and total_bytes:
+                progress(fraction=written_bytes / total_bytes,
+                         text=f"packing {written_bytes / 1048576:.1f}"
+                              f"/{total_bytes / 1048576:.1f} MB")
 
         if "ui_settings" in scopes and os.path.isfile(config.UI_SETTINGS_FILE):
-            add_file(config.UI_SETTINGS_FILE, "ui_settings.json")
+            zf.write(config.UI_SETTINGS_FILE, "ui_settings.json")
             ui_exported = True
+
+        qh_exported = False
+        if has_qh:
+            zf.writestr("query_history.json",
+                        json.dumps(qh_blob, ensure_ascii=False, indent=2))
+            qh_exported = True
 
         manifest = _manifest()
         manifest["items"] = items
         manifest["ui_settings"] = ui_exported
+        manifest["query_history"] = qh_exported
         zf.writestr(MANIFEST_NAME, json.dumps(manifest, ensure_ascii=False, indent=2))
 
     counts = {kind: sum(1 for it in items if it["kind"] == kind) for kind in DIR_KINDS}
+    logger.debug("导出包完成: %s(%d 字节), %d 文件, 条目 %s, ui_settings=%s",
+                 os.path.basename(out_path), os.path.getsize(out_path),
+                 len(plan_files), counts, ui_exported)
     return {"filename": os.path.basename(out_path), "size": os.path.getsize(out_path),
-            "counts": counts, "ui_settings": ui_exported}
+            "counts": counts, "ui_settings": ui_exported,
+            "query_history": qh_exported}
 
 
 # ======== 导入·分析与落盘 ========
@@ -222,7 +256,7 @@ def _validate_manifest(manifest) -> list[dict]:
         if not isinstance(it, dict):
             raise TransferError("manifest items must be objects")
         kind = it.get("kind")
-        if kind not in DIR_KINDS:
+        if kind not in DIR_KINDS and kind not in _LEGACY_KINDS:
             raise TransferError(f"unknown item kind in manifest: {kind!r}")
         name = _ensure_item_name(it.get("name"))
         if (kind, name) in seen:
@@ -314,16 +348,21 @@ def analyze_bundle(zip_path: str, staging_dir: str) -> dict:
         # 条目必须都能对上 manifest(或包级白名单文件);先全量安检,再动手解压
         manifest_items = {(it["kind"], it["name"]) for it in manifest["items"]}
         ui_in_bundle = manifest.get("ui_settings") is True
+        qh_in_bundle = manifest.get("query_history") is True
         plan: list[tuple[zipfile.ZipInfo, str, list[str]]] = []
         for info in infos:
             target, parts = _safe_target(staging_dir, info.filename)
             if _junk_entry(parts):
+                logger.debug("导入跳过杂项条目: %s", info.filename)
                 continue
             if info.filename == MANIFEST_NAME:
                 pass
             elif info.filename == "ui_settings.json":
                 if not ui_in_bundle:
                     raise TransferError("unexpected ui_settings.json in bundle")
+            elif info.filename == "query_history.json":
+                if not qh_in_bundle:
+                    raise TransferError("unexpected query_history.json in bundle")
             elif len(parts) >= 4 and parts[0] == "items" \
                     and (parts[1], parts[2]) in manifest_items:
                 pass
@@ -356,6 +395,8 @@ def analyze_bundle(zip_path: str, staging_dir: str) -> dict:
             # 归一为 TransferError,api 层转 400,而不是裸异常变 500
             raise TransferError(f"bundle is corrupted or unreadable: {exc}") from exc
 
+    logger.debug("导入包解压完成: %d 文件落盘, %d 项, 解压总量 %d 字节",
+                 len(plan), len(manifest["items"]), total)
     return _build_report(manifest, stat, staging_dir)
 
 
@@ -375,6 +416,7 @@ def _build_report(manifest: dict, stat: dict, staging_dir: str) -> dict:
             if reason:
                 entry["invalid"] = True
                 entry["invalid_reason"] = reason
+                logger.debug("geo 条目无效 %s: %s", name, reason)
         items.append(entry)
 
     ui = {"present": manifest.get("ui_settings") is True}
@@ -384,13 +426,28 @@ def _build_report(manifest: dict, stat: dict, staging_dir: str) -> dict:
         raw = load_json_file(path)
         ui["keys"] = len(_filter_ui_settings(raw)) if isinstance(raw, dict) else 0
         ui["conflict"] = os.path.isfile(config.UI_SETTINGS_FILE)
+
+    from . import query_history
+
+    qh = {"present": manifest.get("query_history") is True}
+    if qh["present"]:
+        path = os.path.join(staging_dir, "query_history.json")
+        from WY.core.caching import load_json_file
+        raw = load_json_file(path)
+        qh["keys"] = (len(raw.get("drugs", {})) + len(raw.get("diseases", {}))
+                      if isinstance(raw, dict) else 0)
+        qh["conflict"] = query_history.export_blob() is not None
+    warnings = _schema_warnings(manifest.get("schema", {}))
+    for w in warnings:
+        logger.debug("导入包版本差异: %s", w)
     return {
         "manifest": {"app_version": manifest.get("app_version", ""),
                      "created_at": manifest.get("created_at", ""),
                      "schema": manifest.get("schema", {})},
         "items": items,
         "ui_settings": ui,
-        "warnings": _schema_warnings(manifest.get("schema", {})),
+        "query_history": qh,
+        "warnings": warnings,
     }
 
 
@@ -433,6 +490,9 @@ def _filter_ui_settings(raw: dict) -> dict:
                 out[k] = v
             elif isinstance(v, (int, float)) and not isinstance(v, bool):
                 out[k] = v
+    dropped = sorted(set(raw) - set(out))
+    if dropped:
+        logger.debug("ui_settings 白名单过滤丢弃: %s", dropped)
     return out
 
 
@@ -445,13 +505,23 @@ def commit_import(staging_dir: str, decisions: list[dict]) -> dict:
         try:
             if action == "skip":
                 skipped.append({"kind": str(kind), "name": str(name)})
+                logger.debug("导入跳过 %s/%s(用户决策)", kind, name)
                 continue
             if kind == "ui_settings":
                 if action != "overwrite":
                     raise TransferError(f"unknown action for ui_settings: {action!r}")
                 applied.append(_apply_ui_settings(staging_dir))
                 continue
-            if kind not in DIR_KINDS:
+            if kind == "query_history":
+                if action == "skip":
+                    skipped.append({"kind": "query_history",
+                                    "name": "query_history.json"})
+                    continue
+                if action not in ("import", "overwrite"):
+                    raise TransferError(f"unknown action for query_history: {action!r}")
+                applied.append(_apply_query_history(staging_dir))
+                continue
+            if kind not in DIR_KINDS and kind not in _LEGACY_KINDS:
                 raise TransferError(f"unknown kind: {kind!r}")
             _ensure_item_name(name)
             src = os.path.join(staging_dir, "items", kind, name)
@@ -472,6 +542,7 @@ def commit_import(staging_dir: str, decisions: list[dict]) -> dict:
                 raise TransferError(f"unknown action: {action!r}")
         except (TransferError, OSError) as exc:
             failed.append({"kind": str(kind), "name": str(name), "reason": str(exc)})
+            logger.debug("导入失败 %s/%s: %s", kind, name, exc)
     return {"applied": applied, "skipped": skipped, "failed": failed}
 
 
@@ -495,6 +566,8 @@ def _move_into_place(staging_dir: str, kind: str, name: str, dest_name: str) -> 
         raise
     if quarantine is not None:
         shutil.rmtree(quarantine, ignore_errors=True)
+    logger.debug("落位 %s/%s -> %s%s", kind, name, dest_name,
+                 "(覆盖,旧数据已隔离删除)" if quarantine is not None else "")
     return {"kind": kind, "name": dest_name}
 
 
@@ -510,6 +583,21 @@ def _apply_ui_settings(staging_dir: str) -> dict:
     save_json_file(config.UI_SETTINGS_FILE, cleaned)
     config.apply_ui_settings_overrides()
     return {"kind": "ui_settings", "name": "ui_settings.json", "keys": sorted(cleaned)}
+
+
+def _apply_query_history(staging_dir: str) -> dict:
+    """用包内 query_history.json **合并**进本地台账(union,永不覆盖):
+    台账是历史记录,导入语义 = 并入而非替换(与 ui_settings 的整体替换不同)。
+    返回 merged 计数供导入报告展示。"""
+    from WY.core.caching import load_json_file
+    from .query_history import merge_blob
+
+    path = os.path.join(staging_dir, "query_history.json")
+    raw = load_json_file(path)
+    if not isinstance(raw, dict):
+        raise TransferError("query_history.json in bundle is not a JSON object")
+    merged_n = merge_blob(raw)
+    return {"kind": "query_history", "name": "query_history.json", "merged": merged_n}
 
 
 # ======== 导入会话(进程内 dict + TTL,暂存目录随会话清理) ========

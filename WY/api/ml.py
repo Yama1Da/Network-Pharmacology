@@ -1,14 +1,16 @@
-"""GEO 表达谱 + ML 共识筛选(阶段 3c:Expression_ML_Screening + 结果管理)。"""
+"""GEO 表达谱 + ML 共识筛选(Expression_ML_Screening + 结果管理)。"""
 
 from fastapi import APIRouter
 import logging
 import os
+import threading
 import time
 from fastapi import HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 from WY import config
 from WY.core import jobs
+from WY.i18n import t
 from WY.core.ml_pipeline import STAGES, run_screen_chain
 from WY.core.ppi import list_ranked_csv_candidates
 from .common import (_df_rows, _rel_downloads, _zip_response)
@@ -19,6 +21,20 @@ router = APIRouter()
 
 # 全链编排唯一定义在 core.ml_pipeline.run_screen_chain(CLI/页面/API 共用);
 # 本层只做 HTTP 形态:检索/预检(同步)、总览与运行(job)、结果管理与下载。
+
+# 最近一次 run 的在途登记(同 api/synergy.py 模式):跨页离开任务照跑,
+# 重进页面经 /api/ml/job 找回进度;ctx 记录发起时的 GSE/输入方式,供前端
+# 把全新默认态的表单采纳回任务上下文,结果回填不撞代际守卫。
+_run_job_lock = threading.Lock()
+_run_job_id: str | None = None
+_run_job_ctx: dict = {}
+
+
+def _register_run_job(job_id: str, body: "MlRunBody") -> None:
+    global _run_job_id, _run_job_ctx
+    with _run_job_lock:
+        _run_job_id = job_id
+        _run_job_ctx = {"gse": body.gse.strip().upper(), "mode": body.mode}
 
 
 @router.get("/api/ml/diseases")
@@ -56,15 +72,12 @@ def _ml_progress(cb):
         if stage in stages:
             idx = stages.index(stage)
             cb(fraction=idx / len(stages),
-               text=f"阶段 {idx + 1}/{len(stages)}:{STAGE_ZH.get(stage, stage)}",
+               text=t("ml.prog.stage", idx=idx + 1, total=len(stages),
+                      name=t(f"ml.stage.{stage}")),
                step=stage, state="running")
         else:
             cb(text=str(message)[:120])
     return _p
-
-
-STAGE_ZH = {"fetch": "获取数据集", "group": "样本分组", "preprocess": "预处理",
-            "deg": "差异表达", "ml": "ML 共识", "shortlist": "shortlist", "save": "落盘"}
 
 
 class MlProbeBody(BaseModel):
@@ -104,8 +117,7 @@ def _probe_one(gse: str, platform: str = "", type_: str = "") -> dict:
         out["err"] = str(exc)
         # 404 = series matrix 不存在:元数据型提交(RNA-seq 常态)或提交者未提供。
         # 这是确定性事实而非探测失败 —— 与"小体积空表"同路径体检 counts,
-        # 给出绿/红结论,不留灰态(2026-11-07 GSE250283 实测:404+注释缺失
-        # 却亮灰"待运行时确认",用户被迫跑完总览才知道不可用)
+        # 给出绿/红结论,不留灰态。
         if "404" in str(exc) or "Not Found" in str(exc):
             out["assess"] = _empty_matrix_assess(gse)
     if type_.strip() == "芯片" and platform.strip():
@@ -209,9 +221,9 @@ def ml_overview(body: MlOverviewBody) -> dict:
         raise HTTPException(status_code=400, detail="gse is required")
 
     def task(progress) -> dict:
-        progress(fraction=0.1, text="下载/读取数据集…")
+        progress(fraction=0.1, text=t("ml.prog.dataset"))
         ds = fetch_geo_dataset(gse)
-        progress(fraction=0.75, text="分组字段总览…")
+        progress(fraction=0.75, text=t("ml.prog.group_overview"))
         overview = group_fields_overview(ds)
         a = assess_expression_dataset(ds)
         picker = group_picker_fields(ds)
@@ -267,7 +279,7 @@ class MlRankedBody(BaseModel):
 
 @router.post("/api/ml/ranked")
 def ml_ranked(body: MlRankedBody) -> dict:
-    """平台排序 CSV 候选(按疾病上下文与药物过滤,规则与原页面一致)。"""
+    """平台排序 CSV 候选(按疾病上下文与药物过滤)。"""
     from WY.core.ppi import base_disease_of, list_ranked_csv_candidates
 
     ranked = list_ranked_csv_candidates()
@@ -361,12 +373,34 @@ def ml_run(body: MlRunBody) -> dict:
             "deg": _df_rows(res["deg"], 200),
         }
 
-    return {"job_id": jobs.submit(task, f"ml run {body.gse or 'local'}")}
+    job_id = jobs.submit(task, f"ml run {body.gse or 'local'}")
+    _register_run_job(job_id, body)
+    return {"job_id": job_id}
+
+
+@router.get("/api/ml/job")
+def ml_job_status() -> dict:
+    """最近一次 ML run 的在途状态(跨页离开任务照跑,页面重进恢复):
+    running 照常吐 job_id 供续接;已完成但在回填窗口内(jobs.RESULT_REPLAY_WINDOW_S)
+    也吐——前端 resume 第一拍命中 done 即回填结果,同当场跑完的体验;
+    超窗不再吐 job_id,空表单,结果走结果管理页。"""
+    with _run_job_lock:
+        job_id, ctx = _run_job_id, dict(_run_job_ctx)
+    if job_id is None:
+        return {"running": False}
+    job = jobs.get(job_id)
+    if job is None:
+        return {"running": False, "job_id": job_id, "status": "unknown"}
+    if job["status"] != "running" \
+            and time.time() - (job.get("finished") or job["created"]) > jobs.RESULT_REPLAY_WINDOW_S:
+        return {"running": False}
+    return {"running": job["status"] == "running", "job_id": job_id,
+            "status": job["status"], "progress": job["progress"], **ctx}
 
 
 @router.get("/api/ml/history")
 def ml_history() -> dict:
-    """最近 3 次 run 的摘要(原页面历史区)。"""
+    """最近 3 次 run 的摘要。"""
     from WY.core.ml_results import list_ml_runs
 
     runs = []
@@ -425,8 +459,8 @@ def ml_runs_zip(body: MlRunsBody) -> Response:
     try:
         data = zip_ml_runs(body.paths)
     except ValueError as exc:
-        # 登记根外/非 run 目录一律视为请求错误,400 带被拒路径明细(P1-B;
-        # 与 delete 的"跳过+warning"语义不同:zip 的调用方是前端勾选列表)
+        # 登记根外/非 run 目录一律视为请求错误,400 带被拒路径明细
+        # (与 delete 的"跳过+warning"语义不同:zip 的调用方是前端勾选列表)
         raise HTTPException(status_code=400, detail=str(exc))
     return _zip_response(data, "ML_runs.zip")
 
@@ -457,7 +491,7 @@ def ml_force_refresh(body: MlForceBody) -> dict:
         raise HTTPException(status_code=400, detail="gse is required")
 
     def task(progress) -> dict:
-        progress(fraction=None, text=f"强制重下 {gse}…")
+        progress(fraction=None, text=t("ml.prog.force_redownload", gse=gse))
         fetch_geo_dataset(gse, force_refresh=True)
         return {"ok": True}
 

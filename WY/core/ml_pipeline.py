@@ -1,19 +1,20 @@
-"""GEO/ML screen 全链编排:CLI(geo_ml_screen.py)与 M4 页面共用的同一套流程。
+"""GEO/ML screen 全链编排:CLI(geo_ml_screen.py)与 ML screen 页面共用的同一套流程。
 
-方案 §M4「本页面不新增能力、只换交互形态」的落地方式:把 获取→分组→预处理→
-(探针映射)→DEG→预过滤→六算法共识→shortlist→落盘 整条链收拢在此处,
-CLI 与页面各自只做参数收集与结果呈现,防止两处各改各的造成漂移。
+把 获取→分组→预处理→(探针映射)→DEG→预过滤→六算法共识→shortlist→落盘
+整条链收拢在此处,CLI 与页面各自只做参数收集与结果呈现,
+防止两处各改各的造成漂移。
 
 - 数据源二选一:gse(GEO 下载链,需 case/control 正则)或 expr+labels(本地矩阵,
-  方案 §6,可选 case_label);硬边界与 core/geo.assign_groups 同款;
+  可选 case_label);硬边界与 core/geo.assign_groups 同款;
 - 产物一次性落盘 <结果根>/mlscreen/<tag>_<时间戳>/,summary.json 含算法版本与
-  排序 CSV 指纹(mtime+size),供历史结果列表做陈旧检测(方案失效场景③);
+  排序 CSV 指纹(mtime+size),供历史结果列表做陈旧检测;
 - progress(stage, message) 回调:stage 为七阶段键之一(见 _STAGES),传 None
   表示不计编号的补充信息行;CLI 打印全部行,页面按 stage 映射 i18n 文案、
   忽略补充行(message 为中文,页面直显会与界面语言冲突)。
 """
 
 import json
+import logging
 import os
 import time
 
@@ -23,7 +24,7 @@ import pandas as pd
 # 全链七阶段键(progress 回调的 stage 取值;CLI 进度编号分母也取自它)
 STAGES = ("fetch", "group", "preprocess", "deg", "ml", "shortlist", "save")
 
-# shortlist.csv 首行定位注释(方案 §11"表头带定位注释行"):CSV 会单独流传,
+# shortlist.csv 首行定位注释:CSV 会单独流传,
 # 离开 docstring 与 summary.json 后须自带定位声明,防被误读为交叉验证/预测结论。
 # 行首 "#" 是刻意选择:pd.read_csv(comment="#") 可干净跳过(tests/test_ml_pipeline.py 有回归),
 # Excel 打开仅多一行说明,不会混入数据
@@ -36,14 +37,14 @@ SHORTLIST_POSITIONING_NOTE = (
 def default_results_root() -> str:
     """结果根目录:CLI_RESULTS_DIR > <项目 WY>/results。
 
-    用 BASE_DIR 而非 cwd 兜底:Streamlit 服务的 cwd 不保证是 WY,锚到项目目录
+    用 BASE_DIR 而非 cwd 兜底:服务进程的 cwd 不保证是 WY,锚到项目目录
     后,CLI(文档约定在 WY 下运行)与页面产物才落在同一处,历史列表才能同源。
     """
     from WY import config
     return config.CLI_RESULTS_DIR or os.path.join(config.BASE_DIR, "results")
 
 
-# ---------------- 本地矩阵输入(--expr 模式,方案 §6) ----------------
+# ---------------- 本地矩阵输入(--expr 模式) ----------------
 
 # 补充文件常见的作者分析列名(精确匹配、大小写不敏感):这类列是数值列,
 # 不会被 to_numeric 丢弃,混进样本轴会造成列数虚报、污染 log 判定,甚至被
@@ -68,10 +69,10 @@ def load_local_expr(expr_path: str, labels_path: str,
     报错);case 匹配 0 个或全部样本硬报错、每组样本量下限,与 assign_groups
     同款边界。表达矩阵样本轴自动识别:列名或行索引与标签样本ID重合多者视为
     样本轴,「行=基因」与「行=样本」两种布局都接受。
-    清洗(2026-11 GSE253502 实跑教训固化):
+    清洗纪律:
     - 补充文件里的作者分析列(FDR/PValue/log2FC/GO·KEGG 等,见
       _LOCAL_EXPR_DROP_COLS)按精确匹配剔除并报告;
-    - 重复基因符号按组均值聚合(探针聚合通行做法,替代旧"保第一条"的任意性);
+    - 重复基因符号按组均值聚合(探针聚合通行做法);
     - 行标识为 Ensembl/探针级时:map_ids=True 则经 mygene 批量映射为符号
       (约 2 万 ID 需联网一两分钟),False 则响亮报错并给引导。
     返回 (矩阵, 标签, tag, info);info 记录 case/control 取值与样本数,供 summary。
@@ -212,7 +213,7 @@ def run_screen_chain(*, gse: str | None = None,
     gse/gpl/tag/out_dir/summary(已写入的 summary.json 内容)、log_branch/leak_note。
 
     out_base:结果根目录(None → default_results_root);out_subdir:CLI 用默认
-    "mlscreen"(方案 §6 的 results/mlscreen 布局),页面传 None 使产物直接落
+    "mlscreen"(results/mlscreen 布局),页面传 None 使产物直接落
     <out_base>(GEOresult)根下,与 MDresult 平级。产物目录为
     <out_base>[/<out_subdir>]/<tag>_<时间戳>/,在全部计算成功后才创建
     (失败语义:不部分落盘,summary.json 最后写入)。
@@ -228,6 +229,9 @@ def run_screen_chain(*, gse: str | None = None,
     def _report(stage: str | None, message: str) -> None:
         if progress:
             progress(stage, message)
+        # 镜像到 DEBUG 级:过程信息原本只进 UI(progress 回调),app.log 零痕迹,而产物
+        # 在全部成功后才落盘——中途失败时日志无从复盘。INFO 模式不受影响。
+        logging.debug("ML[%s] %s", stage or "-", message)
 
     t0 = time.time()
 
@@ -258,7 +262,7 @@ def run_screen_chain(*, gse: str | None = None,
             expr, labels, case_label, progress=progress, map_ids=map_ids)
         _report(None, f"矩阵 {matrix_raw.shape[0]} 基因 × {matrix_raw.shape[1]} 样本")
     elif counts_mode:
-        # RNA-seq 路径(二期):raw counts 来自 suppl 补充文件,DEG 走 DESeq2
+        # RNA-seq 路径:raw counts 来自 suppl 补充文件,DEG 走 DESeq2
         gse_id = gse.strip().upper()
         _report("fetch", f"获取 {gse_id} 补充文件中的 raw counts")
         from .geo import fetch_gse_count_matrix
@@ -273,7 +277,7 @@ def run_screen_chain(*, gse: str | None = None,
         _report("fetch", f"获取 {gse_id}")
         ds = fetch_geo_dataset(gse_id, force_refresh=force_refresh)
         if ds.issues:
-            # 空矩阵(元数据型提交/RNA-seq 常态)→ 自动回退补充文件 counts(二期),
+            # 空矩阵(元数据型提交/RNA-seq 常态)→ 自动回退补充文件 counts,
             # 无可比候选才报错,并同时带上两种原因
             _report(None, f"series matrix 为空/不可解析({';'.join(ds.issues)})"
                           "—— 尝试补充文件 counts 回退")
@@ -299,7 +303,7 @@ def run_screen_chain(*, gse: str | None = None,
                 _report(None, f"警告: GEO 文件下载失败,已沿用本地旧缓存(缓存日期 "
                               f"{ds.cache_date});CLI 可加 --force-refresh 强制重下")
 
-    # 样本来源标注(承检索启发式,方案 §4.3 shortlist 的 evidence_scope 列;
+    # 样本来源标注(承检索启发式,shortlist 的 evidence_scope 列;
     # geo 分支取数据集标题/摘要判定,本地矩阵无数据集元数据 → 未标注)
     if ds is not None:
         evidence_scope = sample_source_label(ds.meta.get("Series_title", ""),
@@ -367,7 +371,7 @@ def run_screen_chain(*, gse: str | None = None,
         except Exception as exc:
             _report(None, f"符号映射失败({exc})—— 保留原 ID,"
                           "与平台排序 CSV 的交集将为空")
-    # 只取有标签的样本(丢弃的中间分级样本不在标签中,全样本矩阵会 KeyError,审核 BUG-7)
+    # 只取有标签的样本(丢弃的中间分级样本不在标签中,全样本矩阵会 KeyError)
     labeled = list(label_series[label_series == 1].index) + list(label_series[label_series == 0].index)
     if counts_mode:
         X = ml_matrix.loc[labeled, genes]  # 样本×基因(log2 标准化 counts),列=预过滤基因
@@ -380,13 +384,13 @@ def run_screen_chain(*, gse: str | None = None,
             deg["gene"] = deg["gene"].map(lambda g: rename_map.get(g, g))
             deg = deg.drop_duplicates("gene", keep="first")  # 防止 shortlist join 行爆炸
             # 多个 Ensembl 映射到同一符号(mygene 多对一,常见)会让 X 出现重复列,
-            # ML 阶段整链崩溃(2026-11 P0-C):按符号取均值聚合,与 load_local_expr
+            # 让 ML 阶段整链崩溃:按符号取均值聚合,与 load_local_expr
             # 本地矩阵重复符号的均值口径一致;deg 的 keep=first 只保 shortlist join 不炸
             X = X.T.groupby(level=0).mean().T
     else:
         X = matrix[labeled].T[genes]  # 转置为样本×基因(仅已标记样本)
         # GEO 符号级矩阵行符号重复(多探针)→ deg/genes 含重复 → X 重复列,
-        # 与 counts 分支同口径处理(2026-11 P0-C):X 按均值聚合,deg keep=first
+        # 与 counts 分支同口径处理:X 按均值聚合,deg keep=first
         if X.columns.duplicated().any():
             X = X.T.groupby(level=0).mean().T
             deg = deg.drop_duplicates("gene", keep="first")
@@ -441,7 +445,7 @@ def run_screen_chain(*, gse: str | None = None,
     os.makedirs(out_dir, exist_ok=True)
     res["consensus"].to_csv(os.path.join(out_dir, "ml_consensus_scores.csv"),
                             index_label="gene", encoding="utf-8-sig")
-    # shortlist.csv 带首行定位注释(方案 §11;读取方式见 SHORTLIST_POSITIONING_NOTE)
+    # shortlist.csv 带首行定位注释(读取方式见 SHORTLIST_POSITIONING_NOTE)
     with open(os.path.join(out_dir, "shortlist.csv"), "w",
               encoding="utf-8-sig", newline="") as f:
         f.write(f"# {SHORTLIST_POSITIONING_NOTE}\n")
@@ -507,7 +511,7 @@ def run_screen_chain(*, gse: str | None = None,
     with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=1)
 
-    # 写侧自动清理(方案 §10 增补):同 tag 只保留最近 ML_RESULTS_KEEP_PER_GSE 份,
+    # 写侧自动清理:同 tag 只保留最近 ML_RESULTS_KEEP_PER_GSE 份,
     # 本次新落盘的必在其中。清理失败不影响本次结果,仅记日志。
     try:
         from .ml_results import cleanup_keep_per_gse
@@ -516,7 +520,6 @@ def run_screen_chain(*, gse: str | None = None,
             _report(None, f"自动清理: 同数据集保留最近 "
                           f"{config.ML_RESULTS_KEEP_PER_GSE} 份,已删除 {len(removed)} 个旧结果目录")
     except Exception:
-        import logging
         logging.exception("keep-per-gse 结果清理失败(不影响本次结果)")
 
     return {"consensus": res["consensus"], "shortlist": sl, "funnel": funnel,
@@ -526,13 +529,13 @@ def run_screen_chain(*, gse: str | None = None,
             "summary": summary, "log_branch": log_branch, "leak_note": leak_note}
 
 
-# ---------------- 结果陈旧判定(方案 §M4 失效场景③) ----------------
+# ---------------- 结果陈旧判定 ----------------
 
 
 def stale_reasons(summary: dict) -> list[dict]:
     """判定一次历史结果是否已陈旧,返回机器可读原因列表(空列表 = 未陈旧)。
 
-    两种触发(方案 §M4):算法版本升级(summary.ml_version != 当前
+    两种触发:算法版本升级(summary.ml_version != 当前
     ML_SCREENING_VERSION);平台排序 CSV 在结果生成后被重跑(mtime/size 指纹
     对不上)或已删除。页面把原因映射为 i18n 文案,自检直接断言原因类型。
     """

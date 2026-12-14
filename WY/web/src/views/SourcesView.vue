@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 药物/疾病靶点来源管理(阶段 2):清单 + 来源筛选 + 单文件/批量更新(job)+ 打包/删除。
+/** 药物/疾病靶点来源管理:清单 + 来源筛选 + 单文件/批量更新(job)+ 打包/删除。
  * 数据源规格唯一定义在 core.sources;更新编排经 /api/sources/{kind}/refresh 以 job 轮询。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -35,7 +35,6 @@ const loaded = ref(false)
 const loadFail = ref(false)
 const { notice, flash } = useNotice(3200)
 const query = ref('')
-const { page, paged, nPages, goto } = usePager<CollectionItem>(() => filtered.value)
 const { selected, toggle: toggleSel, allSelected, toggleAll, retain } = useSelection(
   () => items.value.map((it) => it.name))
 
@@ -43,11 +42,8 @@ const { selected, toggle: toggleSel, allSelected, toggleAll, retain } = useSelec
 const srcOn = ref<Record<string, boolean>>({})
 const showMerged = ref(true)
 
-/* 来源筛选的展示名:后端把旧过滤版本的整合缓存(merged_*_v<旧>_)回落为
-   source="merged",这里给它一个明确的"旧版"标签,避免与右侧整合表开关混淆;
-   其余来源名(ChEMBL/DGIdb/OpenTargets/DisGeNET)是专有名词,原样展示。 */
-const SRC_LABEL: Record<string, string> = { merged: 'web.sources.legacy_merged_label' }
-const srcLabel = (s: string): string => (SRC_LABEL[s] ? t(SRC_LABEL[s]) : s)
+const isLegacyMerged = (it: CollectionItem): boolean =>
+  it.merged_status === 'legacy'
 
 const sourceNames = computed(() => {
   const names = new Set<string>()
@@ -68,6 +64,10 @@ const filtered = computed<CollectionItem[]>(() => {
   if (q) list = list.filter((it) => it.name.toLowerCase().includes(q))
   return list
 })
+
+/* 分页:必须在 filtered 声明之后调用——usePager 内部 watch(nPages) 首轮求值
+ * getter,前置引用会撞 TDZ,导致页面空渲染。 */
+const { page, paged, nPages, goto } = usePager<CollectionItem>(() => filtered.value)
 
 /* ---------------- 更新(长任务,job 轮询) ---------------- */
 
@@ -129,7 +129,7 @@ function deleteSelected(): void {
 /* ---------------- 生命周期 ---------------- */
 
 async function load(): Promise<void> {
-  // 失败在内部吸收并置 loadFail(2026-11 审计 M8):首载/15s 定时刷新都是裸
+  // 失败在内部吸收并置 loadFail:首载/15s 定时刷新都是裸
   // void load(),异常无人接;首载失败时页面停在无提示的空白。
   try {
     const listing = await api.collection(collectionKind.value)
@@ -149,6 +149,16 @@ async function load(): Promise<void> {
 let pollTimer = 0
 onMounted(() => {
   void load()
+  // 跨页恢复:离开页面期间刷新任务照跑,重进时找回在途 job 续接进度条;
+  // 命中 done(回填窗口内)即回填结果表并刷新清单,同当场跑完的体验
+  void api.sourcesJobStatus(props.kind)
+    .then((st) => {
+      if (!st.job_id || (st.status !== 'running' && st.status !== 'done')) return
+      if (!job.running.value) {
+        void job.resume(st.job_id, { doneText: t('web.sources.one_ok') })
+      }
+    })
+    .catch(() => { /* 状态查询失败不阻塞清单加载 */ })
   pollTimer = window.setInterval(() => { if (!job.running.value && !confirmArm.value) void load() }, 15000)
 })
 onBeforeUnmount(() => {
@@ -181,7 +191,7 @@ onBeforeUnmount(() => {
     <div class="filters">
       <span class="ctl-label">{{ t('web.sources.source_label') }}</span>
       <label v-for="s in sourceNames" :key="s" class="chk">
-        <input v-model="srcOn[s]" type="checkbox" /> {{ srcLabel(s) }}
+        <input v-model="srcOn[s]" type="checkbox" /> {{ s }}
       </label>
       <label class="chk"><input v-model="showMerged" type="checkbox" /> {{ t('web.sources.merged_label') }}</label>
     </div>
@@ -215,9 +225,13 @@ onBeforeUnmount(() => {
 
     <div v-if="job.running.value" class="progress">
       <div class="progress-track">
-        <div class="progress-fill" :style="{ width: `${((job.fraction.value ?? 0) * 100).toFixed(0)}%` }"></div>
+        <!-- 进度未开始(null=新任务首轮询前;0=起步 tick)走既有 indeterminate 流动条,
+             首个文件完成(fraction>0)自动切回真实百分比;内联 width 会覆盖类的 40%,
+             置空交由类控制 -->
+        <div class="progress-fill" :class="{ indeterminate: !job.fraction.value }"
+             :style="!job.fraction.value ? {} : { width: `${(job.fraction.value * 100).toFixed(0)}%` }"></div>
       </div>
-      <p class="progress-text">{{ job.text.value || t('web.sources.updating') }}</p>
+      <p class="progress-text">{{ job.text.value }}</p>
     </div>
     <p v-if="job.error.value" class="notice">{{ job.error.value }}</p>
 
@@ -235,10 +249,17 @@ onBeforeUnmount(() => {
             <input type="checkbox" :checked="selected.has(it.name)" @change="toggleSel(it.name)" />
           </label>
           <span class="fname" :title="it.name">
-            <i v-if="it.is_merged" class="merged-tag">{{ t('web.sources.merged_tag') }}</i>{{ it.name }}
+            <i v-if="it.is_merged" class="merged-tag" :class="{ legacy: isLegacyMerged(it) }"
+               :title="isLegacyMerged(it) ? t('web.sources.legacy_merged_hint') : undefined">
+              {{ isLegacyMerged(it) ? t('web.sources.legacy_merged_tag') : t('web.sources.merged_tag') }}
+            </i>{{ it.name }}
+            <small v-if="isLegacyMerged(it)" class="legacy-note">
+              {{ t('web.sources.legacy_merged_hint') }}
+            </small>
           </span>
           <span class="fmeta">{{ fmtSize(it.size) }} · {{ it.modified }}</span>
-          <button class="mini" :title="t('web.sources.refresh_one')" :disabled="job.running.value"
+          <button v-if="!isLegacyMerged(it)" class="mini"
+                  :title="t('web.sources.refresh_one')" :disabled="job.running.value"
                   @click="updateOne(it.name)">↻</button>
         </div>
       </li>
@@ -268,5 +289,16 @@ onBeforeUnmount(() => {
   padding: 1px 5px;
   margin-right: 8px;
   vertical-align: 1.5px;
+}
+.merged-tag.legacy {
+  color: var(--c-danger);
+  border-color: var(--c-danger);
+}
+.legacy-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--c-danger);
 }
 </style>

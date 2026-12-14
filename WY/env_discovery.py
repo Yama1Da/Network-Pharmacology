@@ -12,8 +12,7 @@ def find_exe(tool_dir: str, prefix: str, exclude: str = "") -> str:
     """目录里按文件名前缀找可执行文件(不限定平台与版本文件名)。
 
     多个匹配时取字典序最后一个;exclude 用于主程序排除 vina_split;找不到返回空串。
-    (第一参数在旧实现里叫 vina_dir,拆出后更名 tool_dir:它泛指"该工具所在目录",
-    对 Vina 与 OBABEL 通用。)"""
+    第一参数泛指"该工具所在目录",对 Vina 与 OBABEL 通用。"""
     if not tool_dir or not os.path.isdir(tool_dir):
         return ""
     names = sorted(

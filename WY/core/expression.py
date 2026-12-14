@@ -31,7 +31,7 @@ def _config():
 def looks_symbol_level(index_values) -> bool:
     """行标识是否已是基因符号级。
 
-    排除四类常见探针/非符号标识(全面审核 BUG-1 修复):
+    排除四类常见探针/非符号标识:
     - Affy 探针: 以 _at 结尾(如 1007_s_at)
     - Ensembl ID: ENSG/ENSMUSG 等前缀
     - Illumina 探针: ILMN_ 前缀
@@ -61,7 +61,7 @@ def preprocess(matrix: pd.DataFrame, force_log: bool | None = None,
                ) -> tuple[pd.DataFrame, str]:
     """log2 变换决策,返回(处理后的矩阵, 实际采用的分支说明)。
 
-    启发式(全面审核 BUG-3 修复:尺度判定优先于负值):
+    启发式(尺度判定优先于负值):
     1. 95 分位 > 100 → 线性尺度,做 log2(x+1)(即使含负值也先做,
        因为负值可能来自背景校正而非已 log);
     2. 含负值且分位不高 → 已归一化数据(如 z-score),不再变换;
@@ -177,7 +177,7 @@ _SEX_VALUE_TOKENS = {"m", "f", "male", "female", "man", "woman", "男", "女"}
 
 
 def assess_expression_dataset(ds) -> dict:
-    """数据集可用性预检(实施方案 §4.1/§11:平台注释缺失、无病例对照设计
+    """数据集可用性预检(平台注释缺失、无病例对照设计
     → 选型阶段就排除,而不是下载分组之后才失败)。
 
     对已解析的 GeoDataset 体检,返回页面可直接消费的字典:
@@ -308,7 +308,7 @@ def group_picker_fields(ds) -> list[dict]:
 def counts_picker_fields(ds, count_columns: list[str]) -> list[dict]:
     """counts 数据集的分组选择器 payload —— 与 group_picker_fields 是**两套发动机**。
 
-    为什么不能复用矩阵模式的引擎(2026-11-07 讨论定案):
+    为什么不能复用矩阵模式的引擎:
     - 矩阵模式的正则匹配「样本注释整行」:字段取值全值长在行文本里,
       全值锚定(re.escape)即 "值在行文本中 ⇔ 命中",防污染由构造成立;
     - counts 模式的正则匹配「counts 矩阵的列名」—— 取值本身根本不出现在
@@ -459,7 +459,7 @@ def map_probe_to_symbol(matrix: pd.DataFrame, gpl: str) -> pd.DataFrame:
     return out
 
 
-# ---------------- raw counts 判定与 DESeq2 差异表达(二期 RNA-seq 路径) ----------------
+# ---------------- raw counts 判定与 DESeq2 差异表达(RNA-seq 路径) ----------------
 
 
 def looks_count_matrix(matrix: pd.DataFrame) -> bool:
@@ -513,7 +513,7 @@ def _deseq2_run(counts: pd.DataFrame, labels: pd.Series):
 
     try:
         dds = DeseqDataSet(counts=X, metadata=meta, design="~group")
-    except TypeError:  # 旧版参数名(design_factors)
+    except TypeError:  # 旧 pydeseq2 版本的参数名(design_factors)
         dds = DeseqDataSet(counts=X, metadata=meta, design_factors="group")
     dds.deseq2()
     stats = DeseqStats(dds, contrast=("group", "case", "control"))
@@ -540,7 +540,7 @@ def rnaseq_deg_and_matrix(counts: pd.DataFrame,
 
     ML 不吃 raw counts(方差随均值增长,树/线性模型会被高表达基因主导),
     也不直接用 log2 raw counts(未去文库深度)—— 用 log2(尺寸因子标准化
-    counts + 1),是 VST 的廉价折中(VST 更优但耗时,一期取折中)。
+    counts + 1),是 VST 的廉价折中(VST 更优但耗时,故取折中)。
     返回 (deg 同构表, ml_matrix: 样本×基因)。
     """
     res, norm = _deseq2_run(counts, labels)
@@ -549,13 +549,13 @@ def rnaseq_deg_and_matrix(counts: pd.DataFrame,
     return deg, ml_matrix
 
 
-# ---------------- Ensembl → 符号映射(路线 A:mygene 批量,懒映射) ----------------
+# ---------------- Ensembl → 符号映射(mygene 批量,懒映射) ----------------
 
 _MYGENE_URL = "https://mygene.info/v3/query"
 
 
 def map_ids_to_symbol(gene_ids, chunk: int = 1000) -> dict:
-    """批量把基因 ID 映射为 HGNC 符号(mygene.info REST,方案二期路线 A)。
+    """批量把基因 ID 映射为 HGNC 符号(mygene.info REST)。
 
     设计要点:
     - 懒映射:调用方只传 DEG 预过滤池(几百个 ID),不映射全矩阵;

@@ -7,8 +7,10 @@
   一律打桩(打在任务函数实际解析的命名空间:api 模块命名空间或 core 源模块);
 - 安全红线单列:路径穿越(../)与越权名必须在 400/404 被堵住。
 
-不触碰真实落盘:conftest 沙箱接管全部缓存/下载/日志目录。唯一例外是
-save_api_env 会写 <repo>/WY/API.env(config.BASE_DIR 不在沙箱清单),该端点测试打桩替身。
+不触碰真实落盘:conftest 沙箱接管全部缓存/下载/日志目录。会写盘的唯一例外是
+save_api_env 会写 <repo>/WY/API.env(config.BASE_DIR 不在沙箱清单),该端点测试打桩替身;
+另有一条只读例外:test_interactome_status_payload 带 real_interactome 标记,设
+NPAP_TEST_REAL_INTERACTOME=1 时豁免沙箱读真实互作组元数据(状态端点不写盘)。
 """
 import os
 import time
@@ -57,6 +59,33 @@ def test_collections_all_kinds(client, kind):
     assert isinstance(body["items"], list)
 
 
+def test_source_collection_marks_legacy_merged(client, monkeypatch):
+    """来源页必须区分当前/旧版 merged;旧版仍归 merged 开关管理,不混入来源筛选项。"""
+    drug_dir = os.path.join(config.CACHE_DIR, "drug")
+    merged_dir = os.path.join(config.CACHE_DIR, "merged")
+    monkeypatch.setattr(config, "DRUG_CACHE_DIR", drug_dir)
+    monkeypatch.setattr(config, "MERGED_CACHE_DIR", merged_dir)
+    os.makedirs(drug_dir, exist_ok=True)
+    os.makedirs(merged_dir, exist_ok=True)
+    source_name = "ChEMBL_probe.csv"
+    current_name = f"{config.MERGED_DRUG_PREFIX}probe.csv"
+    legacy_name = f"merged_drug_v{config.TARGET_FILTER_VERSION - 1}_probe.csv"
+    for directory, name in ((drug_dir, source_name),
+                            (merged_dir, current_name),
+                            (merged_dir, legacy_name)):
+        with open(os.path.join(directory, name), "w", encoding="utf-8") as f:
+            f.write("approvedSymbol\nTP53\n")
+
+    items = client.get("/api/collections/drug_sources").json()["items"]
+    by_name = {it["name"]: it for it in items}
+    assert by_name[source_name]["is_merged"] is False
+    assert by_name[source_name]["merged_status"] is None
+    assert by_name[current_name]["is_merged"] is True
+    assert by_name[current_name]["merged_status"] == "current"
+    assert by_name[legacy_name]["is_merged"] is True
+    assert by_name[legacy_name]["merged_status"] == "legacy"
+
+
 def test_collections_unknown_kind_404(client):
     assert client.get("/api/collections/nope").status_code == 404
 
@@ -100,6 +129,7 @@ def test_collection_zip_delete_roundtrip(client, monkeypatch):
 def test_sources_refresh_unknown_kind_404(client):
     assert client.post("/api/sources/geo/refresh",
                        json={"filenames": None}).status_code == 404
+    assert client.get("/api/sources/geo/job").status_code == 404
 
 
 def test_sources_refresh_job_flow(client, monkeypatch):
@@ -111,9 +141,46 @@ def test_sources_refresh_job_flow(client, monkeypatch):
     assert job["status"] == "done"
 
 
+def test_sources_job_status_replay_window(client, monkeypatch):
+    """/api/sources/{kind}/job 跨页恢复端点:running 照常吐 job_id;
+    done 未超回填窗口也吐(resume 回填结果表);超窗只报 running=False。
+    两类来源各自记各自的 job,互不覆盖(可同时在后端各跑一个)。"""
+    import threading
+
+    from WY.core import jobs
+    import WY.api.sources as sources_api
+
+    # 注册表按测试隔离:避免其他用例提交过的刷新残留串扰
+    monkeypatch.setattr(sources_api, "_last_refresh_job", {"drug": None, "disease": None})
+    assert client.get("/api/sources/drug/job").json() == {"running": False}
+
+    release = threading.Event()
+    jid = jobs.submit(
+        lambda progress: release.wait(timeout=10) or {"rows": []},
+        "test drug sources refresh")
+    monkeypatch.setattr(sources_api, "_last_refresh_job", {"drug": jid, "disease": None})
+
+    body = client.get("/api/sources/drug/job").json()
+    assert body["running"] is True and body["job_id"] == jid and body["status"] == "running"
+    # disease 未登记过:仍是空态,两类互不串扰
+    assert client.get("/api/sources/disease/job").json() == {"running": False}
+
+    release.set()
+    _wait_job(client, jid)
+    # 完成未超回填窗口:仍吐 job_id(done),前端 resume 即回填结果表
+    body = client.get("/api/sources/drug/job").json()
+    assert body["running"] is False and body["job_id"] == jid and body["status"] == "done"
+
+    # 超过回填窗口(窗口置 -1 模拟"恒已超窗"):不再吐 job_id,清单本身已是最新
+    monkeypatch.setattr("WY.core.jobs.RESULT_REPLAY_WINDOW_S", -1)
+    assert client.get("/api/sources/drug/job").json() == {"running": False}
+
+
+@pytest.mark.real_interactome
 def test_interactome_status_payload(client):
     """状态端点按真实状态返回对应形态:默认沙箱必为未构建;设
-    NPAP_TEST_REAL_INTERACTOME=1 且本机已构建时为已构建形态(字段齐全)。"""
+    NPAP_TEST_REAL_INTERACTOME=1 且本机已构建时为已构建形态(字段齐全)。
+    豁免沙箱须同时带本标记(双条件缺一不可);状态端点只读元数据,不落盘。"""
     body = client.get("/api/interactome").json()
     if not body["built"]:
         assert body["version"] == config.STRING_VERSION
@@ -165,6 +232,225 @@ def test_interactome_build_inflight_dedupe(client, monkeypatch):
     jid3 = r3.json()["job_id"]
     assert jid3 != jid1 and "already_running" not in r3.json()
     _wait_job(client, jid3)
+
+
+def test_interactome_status_exposes_inflight_build(client, monkeypatch):
+    """状态端点透出在途构建(2026-11 A 组):building/job_id/progress 三字段随
+    running 合并进 status,结束后消失——重进页面自动接进度条的数据来源。"""
+    import threading
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def slow_build(progress_cb=None):
+        started.set()
+        release.wait(timeout=10)
+        return {"n_nodes": 2, "n_edges": 1}
+
+    monkeypatch.setattr("WY.api.interactome.build_interactome", slow_build)
+    monkeypatch.setattr("WY.api.interactome.clean_old_version_caches", lambda name: 0)
+
+    r = client.post("/api/interactome/build")
+    assert started.wait(timeout=5)
+    body = client.get("/api/interactome").json()
+    assert body["building"] is True
+    assert body["job_id"] == r.json()["job_id"]
+    assert "progress" in body
+
+    release.set()
+    _wait_job(client, r.json()["job_id"])
+    body2 = client.get("/api/interactome").json()
+    assert not body2.get("building")
+
+
+def test_pk_mirror_status_exposes_inflight_build(client, monkeypatch):
+    """同上语义的 PK 镜像版:在途时 /api/pk-mirror 带 building 三件套,结束即无。"""
+    import threading
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def slow_build(force=False, progress=None):
+        started.set()
+        release.wait(timeout=10)
+        return {"built": 1, "skipped_existing": 0, "failures": [], "missing": []}
+
+    monkeypatch.setattr("WY.api.pk_mirror.build_mirror", slow_build)
+
+    r = client.post("/api/pk-mirror/build", json={"force": False})
+    assert started.wait(timeout=5)
+    body = client.get("/api/pk-mirror").json()
+    assert body["building"] is True
+    assert body["job_id"] == r.json()["job_id"]
+    assert "progress" in body
+
+    release.set()
+    _wait_job(client, r.json()["job_id"])
+    body2 = client.get("/api/pk-mirror").json()
+    assert not body2.get("building")
+
+def test_pk_mirror_build_cascades_normalization(client, monkeypatch):
+    """级联(2026-11-25 负责人定稿):镜像构建任务完成后顺手跑归一化三件套
+    (force=True,数据随镜像刷新);失败不推翻镜像结果,显式 normalize_error;
+    状态载荷带 normalization 摘要块。触发链即 build_normalized_cache 的
+    生产调用点(死代码保护注释所指)。"""
+    calls = {}
+
+    def fake_build(force=False, progress=None):
+        return {"built": 2, "skipped_existing": 0, "failures": [], "missing": [],
+                "studies": 2}
+
+    def fake_norm(force=False, progress=None, max_studies=None):
+        calls["force"] = force
+        return {"substance_map": "a", "cmax_norm": "b", "fub_norm": "c"}
+
+    monkeypatch.setattr("WY.api.pk_mirror.build_mirror", fake_build)
+    monkeypatch.setattr("WY.core.reachability.build_normalized_cache", fake_norm)
+
+    r = client.post("/api/pk-mirror/build", json={"force": False})
+    job = _wait_job(client, r.json()["job_id"])
+    assert job["status"] == "done"
+    assert calls["force"] is True
+    assert job["result"]["normalized"] is True
+    assert "normalize_error" not in job["result"]
+    assert "normalization" in client.get("/api/pk-mirror").json()
+
+    # 失败路径:归一化抛错 → 任务仍 done(镜像已落盘),载荷显式记错误令牌
+    def boom(force=False, progress=None, max_studies=None):
+        raise RuntimeError("norm cache broken")
+
+    monkeypatch.setattr("WY.core.reachability.build_normalized_cache", boom)
+    r2 = client.post("/api/pk-mirror/build", json={"force": False})
+    job2 = _wait_job(client, r2.json()["job_id"])
+    assert job2["status"] == "done"
+    assert job2["result"]["normalized"] is False
+    assert job2["result"]["normalize_error"] == "normalize_failed"
+
+
+def test_targets_reachability_annotation(client, monkeypatch):
+    """W7 逐靶点可达性标注端点(主页三表/分析页 hub 表共用数据源):
+    merged 靶点 → compute → {gene: {r_value, tier}} + 药级摘要;
+    无靶点 / 归一化缓存未就绪 → reachability=null 显式降级(不伪造、不 500,
+    与 mount_reachability 同款语义);NaN r_value → JSON null。"""
+    import pandas as pd
+
+    def fake_merged(name):
+        return pd.DataFrame({"approvedSymbol": ["ACE", "X"],
+                             "score_pchembl": [8.0, 6.0], "score_dgidb": [0.5, 0.5]})
+
+    def fake_compute(df, drug_name="", **kw):
+        return {"schema": "reachability.v1.1", "pk_norm_version": 2,
+                "drug": drug_name, "substance_sid": "s1", "tier": "reachable",
+                "r_primary": 3.5, "unknown_reason": None,
+                "exposure": {"cmax_molar_M": 1e-6, "n_cmax_obs": 2},
+                "n_targets": 2, "n_computed": 1,
+                "targets": pd.DataFrame([
+                    {"gene": "ACE", "r_value": 3.5, "tier": "reachable",
+                     "unknown_reason": None},
+                    {"gene": "X", "r_value": float("nan"), "tier": "unknown",
+                     "unknown_reason": "no_activity"},
+                ])}
+
+    monkeypatch.setattr("WY.core.targets.get_drug_targets_merged", fake_merged)
+    monkeypatch.setattr("WY.core.reachability.compute_reachability", fake_compute)
+    body = client.get("/api/targets/reachability",
+                      params={"drug": "Ramipril"}).json()
+    assert body["reachability"]["tier"] == "reachable"
+    assert body["reachability"]["pk_norm_version"] == 2
+    assert body["genes"]["ACE"]["r_value"] == 3.5 and body["genes"]["ACE"]["tier"] == "reachable"
+    assert body["genes"]["X"]["r_value"] is None      # NaN → null(JSON 安全)
+    assert body["genes"]["X"]["tier"] == "unknown"    # 四档独立,未知≠不可达
+    # 真因透传(按真因拆词):no_activity → 前端显示"活性未知"而非"暴露未知"
+    assert body["genes"]["X"]["unknown_reason"] == "no_activity"
+    assert body["genes"]["ACE"]["unknown_reason"] is None
+
+    # 降级 1:四库无靶点(空 merged 表)
+    monkeypatch.setattr("WY.core.targets.get_drug_targets_merged",
+                        lambda name: pd.DataFrame())
+    body2 = client.get("/api/targets/reachability",
+                       params={"drug": "no_such_drug_xyz"}).json()
+    assert body2["reachability"] is None and body2["reason"] == "no_targets"
+
+    # 降级 2:归一化缓存未就绪(RuntimeError → 显式 reason,不 500)
+    def boom(df, drug_name="", **kw):
+        raise RuntimeError("归一化缓存缺失")
+    monkeypatch.setattr("WY.core.targets.get_drug_targets_merged", fake_merged)
+    monkeypatch.setattr("WY.core.reachability.compute_reachability", boom)
+    body3 = client.get("/api/targets/reachability",
+                       params={"drug": "Ramipril"}).json()
+    assert body3["reachability"] is None and body3["reason"] == "norm_cache_missing"
+
+
+
+
+def test_ml_ppi_job_status_endpoints(client, monkeypatch):
+    """/api/ml/job 与 /api/ppi/job:无在途时 running=False;登记后透出 ctx
+    (gse/mode 与 mode/drug/disease)供前端采纳表单上下文;结束后 running 翻转。"""
+    import threading
+
+    from WY.core import jobs
+    import WY.api.ml as ml_api
+    import WY.api.ppi as ppi_api
+
+    # 空登记:两个端点都是 running False(模块全局经 monkeypatch 隔离,测后还原)
+    monkeypatch.setattr(ml_api, "_run_job_id", None)
+    monkeypatch.setattr(ml_api, "_run_job_ctx", {})
+    monkeypatch.setattr(ppi_api, "_analyze_job_id", None)
+    monkeypatch.setattr(ppi_api, "_analyze_job_ctx", {})
+    assert client.get("/api/ml/job").json() == {"running": False}
+    assert client.get("/api/ppi/job").json() == {"running": False}
+
+    release = threading.Event()
+    jid = jobs.submit(lambda progress: release.wait(timeout=10) or {}, "test in-flight")
+    monkeypatch.setattr(ml_api, "_run_job_id", jid)
+    monkeypatch.setattr(ml_api, "_run_job_ctx", {"gse": "GSE_TEST", "mode": "gse"})
+    monkeypatch.setattr(ppi_api, "_analyze_job_id", jid)
+    monkeypatch.setattr(ppi_api, "_analyze_job_ctx",
+                        {"mode": "names", "drug": "aspirin", "disease": "colorectal cancer"})
+
+    body = client.get("/api/ml/job").json()
+    assert body["running"] is True and body["gse"] == "GSE_TEST" and body["mode"] == "gse"
+    body = client.get("/api/ppi/job").json()
+    assert body["running"] is True
+    assert body["drug"] == "aspirin" and body["disease"] == "colorectal cancer"
+
+    release.set()
+    _wait_job(client, jid)
+    # 完成未超回填窗口:仍吐 job_id(status=done),前端 resume 即回填结果
+    body = client.get("/api/ml/job").json()
+    assert body["running"] is False and body["job_id"] == jid and body["status"] == "done"
+    body = client.get("/api/ppi/job").json()
+    assert body["running"] is False and body["job_id"] == jid and body["status"] == "done"
+
+    # 超过回填窗口(窗口置 -1 模拟"恒已超窗",不依赖时钟走到 finished 之后):
+    # 不再吐 job_id——空表单,结果走落盘渠道
+    monkeypatch.setattr("WY.core.jobs.RESULT_REPLAY_WINDOW_S", -1)
+    assert client.get("/api/ml/job").json() == {"running": False}
+    assert client.get("/api/ppi/job").json() == {"running": False}
+
+
+def test_synergy_job_status_replay_window(client, monkeypatch):
+    """/api/synergy/job 同款回填窗口:done 未超窗吐 job_id,超窗只报 running=False。"""
+    import threading
+
+    from WY.core import jobs
+    import WY.api.synergy as synergy_api
+
+    monkeypatch.setattr(synergy_api, "_analyze_job_id", None)
+    assert client.get("/api/synergy/job").json() == {"running": False}
+
+    release = threading.Event()
+    jid = jobs.submit(lambda progress: release.wait(timeout=10) or {}, "test synergy")
+    monkeypatch.setattr(synergy_api, "_analyze_job_id", jid)
+    assert client.get("/api/synergy/job").json()["running"] is True
+
+    release.set()
+    _wait_job(client, jid)
+    body = client.get("/api/synergy/job").json()
+    assert body["running"] is False and body["job_id"] == jid and body["status"] == "done"
+
+    monkeypatch.setattr("WY.core.jobs.RESULT_REPLAY_WINDOW_S", -1)  # 恒已超窗,同 ppi/ml
+    assert client.get("/api/synergy/job").json() == {"running": False}
 
 
 def test_jobs_unknown_id_404(client):
@@ -389,7 +675,7 @@ def test_settings_ui_blacklist_normalizes_and_restores(client):
 
 def test_settings_api_env_stubbed(client, monkeypatch):
     """save_api_env 会写真实 WY/API.env(BASE_DIR 不在沙箱),冒烟打桩验证 HTTP 形态。"""
-    monkeypatch.setattr("WY.api.settings.save_api_env", lambda changes: ["NCBI_API_KEY"])
+    monkeypatch.setattr("WY.api.settings.save_api_env", lambda _changes: ["NCBI_API_KEY"])
     r = client.post("/api/settings/api-env",
                     json={"changes": {"NCBI_API_KEY": "x"}})
     assert r.status_code == 200 and r.json() == {"applied": ["NCBI_API_KEY"]}
@@ -616,7 +902,7 @@ def test_docking_manual_guard_survives_source_switch(client, sid, monkeypatch):
     body = client.post(f"/api/docking/{sid}/ligand",
                        json={"source": "pubchem", "query": "aspirin"}).json()
     assert calls == ["aspirin"], f"ppi 来源的药名查询应放行解析: calls={calls}"
-    assert "查无化合物" in body["error"], body["error"]  # 桩返回 None 的固定文案
+    assert "found no compound" in body["error"], body["error"]  # 桩返回 None 的固定文案
 
 
 def test_docking_receptor_prepare_stale_discard(client, sid, monkeypatch):
@@ -719,7 +1005,7 @@ def test_docking_ligand_stale_discard(client, sid, monkeypatch):
                 json={"mode": "manual", "manual_genes": "TP53"})
     assert docking_session.get(sid).get("source_mode") == "manual"
 
-    def slow_smiles(smiles, path):
+    def slow_smiles(_smiles, path):
         time.sleep(2)
         return path
 
@@ -852,10 +1138,10 @@ def test_docking_receptor_upload_guards(client, sid, monkeypatch):
     assert r.status_code == 400 and "not in confirmed genes" in r.json()["detail"]
 
     r = client.post(url, params={"gene": "TP53", "name": "a.zip"}, content=b"PK")
-    assert r.status_code == 400 and "仅支持" in r.json()["detail"]
+    assert r.status_code == 400 and "structure files supported" in r.json()["detail"]
 
     r = client.post(url, params={"gene": "TP53", "name": "noext"}, content=b"x")
-    assert r.status_code == 400 and "仅支持" in r.json()["detail"]
+    assert r.status_code == 400 and "structure files supported" in r.json()["detail"]
 
     r = client.post(url, params={"gene": "TP53", "name": "empty.pdb"}, content=b"")
     assert r.status_code == 400
@@ -910,7 +1196,7 @@ def test_docking_upload_state_cleared_on_gene_switch(client, sid, monkeypatch):
     _upload_session(client, sid)
     monkeypatch.setattr(docking, "prepare_receptor_pdbqt", lambda p: "fake.pdbqt")
     monkeypatch.setattr(api_docking, "_pdb_candidates_cached",
-                        lambda gene, allow_af: pd.DataFrame())
+                        lambda gene, _allow_af: pd.DataFrame())
 
     r = client.post(f"/api/docking/{sid}/receptor/upload",
                     params={"gene": "TP53", "name": "m.pdb"},
@@ -962,12 +1248,12 @@ def test_docking_candidates_gene_set_before_fetch(client, sid, monkeypatch):
     dock = _upload_session(client, sid)
     dock["rec_pdbqt"] = "old_gene_receptor.pdbqt"  # 旧基因残留受体
 
-    def boom(gene, allow_af):
+    def boom(gene, _allow_af):
         raise RuntimeError("network down")
 
     monkeypatch.setattr(api_docking, "_pdb_candidates_cached", boom)
     r = client.post(f"/api/docking/{sid}/receptor/candidates", json={"gene": "EGFR"})
-    assert r.status_code == 200 and "RCSB 检索失败" in r.json()["error"]
+    assert r.status_code == 200 and "RCSB search failed" in r.json()["error"]
     d = docking_session.get(sid)
     assert d["gene"] == "EGFR", "检索失败时基因也必须切过去"
     assert "rec_pdbqt" not in d, "换基因必须失效旧受体"
@@ -1083,7 +1369,7 @@ def test_ml_overview_counts_picker(client, monkeypatch):
                         ["D5_20_1", "D5_20_2", "D5_20_3",
                          "D5_CTL_1", "D5_CTL_2", "D5_CTL_3", "gene_Dbxref"]})
     monkeypatch.setattr("WY.core.geo.fetch_gse_count_matrix",
-                        lambda gse, prefer=None: {"counts": cnt})
+                        lambda gse, _prefer=None: {"counts": cnt})
     r = client.post("/api/ml/overview", json={"gse": "gsex"})
     job = _wait_job(client, r.json()["job_id"])
     assert job["status"] == "done"
@@ -1267,7 +1553,7 @@ def test_spa_wildcard_blocks_drive_traversal(client, monkeypatch, tmp_path):
 # ======== 数据迁移:导出 job / 下载端点 / 两段式导入 ========
 
 def _mk_analysis_dir(name: str = "aspirin_cancer_data") -> None:
-    d = os.path.join(config.DOWNLOADS_DIR, name)
+    d = os.path.join(config.DOWNLOADS_DIR, "ppi-results", name)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "nodes.csv"), "w", encoding="utf-8") as f:
         f.write("gene\nTP53\n")
@@ -1276,19 +1562,19 @@ def _mk_analysis_dir(name: str = "aspirin_cancer_data") -> None:
 def test_transfer_export_job_and_download(client):
     """导出:提交 job → 打包 done → 下载端点取回 zip;空范围/未知范围 400。"""
     assert client.post("/api/transfer/export",
-                       json={"scopes": ["analysis"]}).status_code == 400  # 空库
+                       json={"scopes": ["ppi"]}).status_code == 400  # 空库
     assert client.post("/api/transfer/export",
                        json={"scopes": ["md"]}).status_code == 400  # 未知范围
     assert client.post("/api/transfer/export",
                        json={"scopes": []}).status_code == 400
 
     _mk_analysis_dir()
-    r = client.post("/api/transfer/export", json={"scopes": ["analysis", "ui_settings"]})
+    r = client.post("/api/transfer/export", json={"scopes": ["ppi", "ui_settings"]})
     assert r.status_code == 200
     job = _wait_job(client, r.json()["job_id"])
     assert job["status"] == "done"
     result = job["result"]
-    assert result["counts"]["analysis"] == 1
+    assert result["counts"]["ppi"] == 1
     filename = result["filename"]
 
     z = client.get(f"/api/transfer/export/{filename}")
@@ -1304,7 +1590,7 @@ def test_transfer_import_two_stage_flow(client):
     """导入两段式:上传有效包 → 预览报告 → commit 全 skip → 会话自动销毁。"""
 
     _mk_analysis_dir()
-    export = client.post("/api/transfer/export", json={"scopes": ["analysis"]})
+    export = client.post("/api/transfer/export", json={"scopes": ["ppi"]})
     job = _wait_job(client, export.json()["job_id"])
     zip_path = os.path.join(config.TRANSFER_DIR, job["result"]["filename"])
     with open(zip_path, "rb") as f:
@@ -1319,11 +1605,11 @@ def test_transfer_import_two_stage_flow(client):
     assert report["items"][0]["conflict"] is True  # 本机原件还在
 
     commit = client.post(f"/api/transfer/import/{sid}/commit", json={
-        "decisions": [{"kind": "analysis", "name": "aspirin_cancer_data",
+        "decisions": [{"kind": "ppi", "name": "aspirin_cancer_data",
                        "action": "skip"}]})
     assert commit.status_code == 200
     assert commit.json()["report"]["skipped"] == [
-        {"kind": "analysis", "name": "aspirin_cancer_data"}]
+        {"kind": "ppi", "name": "aspirin_cancer_data"}]
     # 无失败项 → 会话已销毁;再 commit 404
     assert client.post(f"/api/transfer/import/{sid}/commit", json={
         "decisions": []}).status_code == 404
@@ -1356,7 +1642,7 @@ def test_transfer_import_commit_failure_keeps_session(client):
     from WY.core import transfer as tr
 
     _mk_analysis_dir()
-    export = client.post("/api/transfer/export", json={"scopes": ["analysis"]})
+    export = client.post("/api/transfer/export", json={"scopes": ["ppi"]})
     job = _wait_job(client, export.json()["job_id"])
     zip_path = os.path.join(config.TRANSFER_DIR, job["result"]["filename"])
     with open(zip_path, "rb") as f:
@@ -1366,17 +1652,17 @@ def test_transfer_import_commit_failure_keeps_session(client):
 
     # rename 撞现有名 → failed,会话保留
     r = client.post(f"/api/transfer/import/{sid}/commit", json={
-        "decisions": [{"kind": "analysis", "name": "aspirin_cancer_data",
+        "decisions": [{"kind": "ppi", "name": "aspirin_cancer_data",
                        "action": "rename", "new_name": "aspirin_cancer_data"}]})
     assert r.status_code == 200 and r.json()["report"]["failed"]
     assert tr.get_import_session(sid) is not None
 
     # 改用 overwrite → 成功,会话销毁
     r2 = client.post(f"/api/transfer/import/{sid}/commit", json={
-        "decisions": [{"kind": "analysis", "name": "aspirin_cancer_data",
+        "decisions": [{"kind": "ppi", "name": "aspirin_cancer_data",
                        "action": "overwrite"}]})
     assert r2.json()["report"]["applied"] == [
-        {"kind": "analysis", "name": "aspirin_cancer_data"}]
+        {"kind": "ppi", "name": "aspirin_cancer_data"}]
     assert tr.get_import_session(sid) is None
 
 
@@ -1434,3 +1720,589 @@ def test_settings_snapshot_docking_params(client):
     expected = max(config.DOCKING_TIMEOUT,
                    config.DOCKING_TIMEOUT * config.EXHAUSTIVENESS // 8)
     assert body["docking_timeout"] == expected
+
+
+# ======== 二期:分离度协同预测 /api/synergy/analyze ========
+
+
+def _synergy_df(n: int, pchembl: float = 8.0) -> pd.DataFrame:
+    return pd.DataFrame({"approvedSymbol": [f"G{i}" for i in range(n)],
+                         "score_pchembl": [pchembl] * n,
+                         "score_dgidb": [None] * n})
+
+
+def test_synergy_analyze_validation(client):
+    """提交前同步校验:必填名/参数域。"""
+    assert client.post("/api/synergy/analyze",
+                       json={"drug_a": "", "drug_b": "B"}).status_code == 400
+    assert client.post("/api/synergy/analyze",
+                       json={"drug_a": "A", "drug_b": "B", "top_n": 0}).status_code == 400
+    assert client.post("/api/synergy/analyze",
+                       json={"drug_a": "A", "drug_b": "B", "n_perm": 5}).status_code == 400
+
+
+def test_synergy_analyze_job_pipeline(client, monkeypatch):
+    """提交→轮询→done 管线(任务体内命名空间打桩):切片/页级参数透传/结果原样返回/归档落盘。"""
+    import json as _json
+
+    from WY.api import synergy as syn
+    captured: dict = {}
+
+    def fake_pair(ga, gb, d_genes, *, drug_a="", drug_b="", **kw):
+        captured["sizes"] = (len(ga), len(gb), len(d_genes))
+        captured.update(kw)
+        return {"schema": "synergy.v1.3", "geometry_label": "overlap",
+                "synergy_bench_version": config.SYNERGY_BENCH_VERSION}
+
+    monkeypatch.setattr(syn, "get_drug_targets_merged", lambda name: _synergy_df(6))
+    monkeypatch.setattr(syn, "get_disease_targets_merged", lambda name: _synergy_df(9))
+    monkeypatch.setattr(syn, "analyze_pair", fake_pair)
+    r = client.post("/api/synergy/analyze",
+                    json={"drug_a": "Aspirin", "drug_b": "Ibuprofen",
+                          "disease": "T2D", "top_n": 50, "n_perm": 40})
+    assert r.status_code == 200
+    job = _wait_job(client, r.json()["job_id"])
+    assert job["status"] == "done"
+    assert job["result"]["geometry_label"] == "overlap"
+    # v1.3 算法版本戳随契约原样返回(参数快照,存档溯源用)
+    assert job["result"]["synergy_bench_version"] == config.SYNERGY_BENCH_VERSION
+    assert captured["sizes"] == (6, 6, 9)
+    assert captured["top_n"] == 50 and captured["proximity_n_perm"] == 40
+    assert captured["sort_rule"] == syn.SORT_RULE
+    assert captured["progress"] is not None
+
+    # 归档:契约 JSON 原样落在 synergy-results/(协同分析结果页专管),带 directory_rel
+    rel = job["result"]["directory_rel"]
+    assert rel.startswith("synergy_Aspirin_x_Ibuprofen_")
+    archived = os.path.join(config.DOWNLOADS_DIR, "synergy-results", rel, "result.json")
+    assert os.path.isfile(archived)
+    with open(archived, encoding="utf-8") as f:
+        assert _json.load(f)["geometry_label"] == "overlap"
+    # 归档目录不出现在 downloads 清单(2026-11-18 聚合:synergy-results 由协同
+    # 分析结果页专管,分析产物目录页只管 PPI 运行目录)
+    items = client.get("/api/collections/downloads").json()["items"]
+    assert not any(it["name"].startswith("synergy") for it in items)
+
+
+def test_synergy_analyze_precheck_token(client, monkeypatch):
+    """E3 拒绝透传稳定令牌:SynergyPrecheckError + reason 可被前端匹配。"""
+    from WY.api import synergy as syn
+    from WY.core.synergy import SynergyPrecheckError
+
+    monkeypatch.setattr(syn, "get_drug_targets_merged", lambda name: _synergy_df(6))
+    monkeypatch.setattr(syn, "get_disease_targets_merged", lambda name: _synergy_df(6))
+
+    def boom(*a, **k):
+        raise SynergyPrecheckError("too_few_targets_a", "入网 3 < 5")
+
+    monkeypatch.setattr(syn, "analyze_pair", boom)
+    r = client.post("/api/synergy/analyze", json={"drug_a": "A", "drug_b": "B"})
+    job = _wait_job(client, r.json()["job_id"])
+    assert job["status"] == "error"
+    assert "SynergyPrecheckError: too_few_targets_a" in job["error"]
+
+
+def test_synergy_no_targets_token(client, monkeypatch):
+    """四库无数据 → SynergyNoTargetsError 稳定令牌。"""
+    from WY.api import synergy as syn
+    monkeypatch.setattr(syn, "get_drug_targets_merged", lambda name: pd.DataFrame())
+    r = client.post("/api/synergy/analyze", json={"drug_a": "NoSuchDrug", "drug_b": "B"})
+    job = _wait_job(client, r.json()["job_id"])
+    assert job["status"] == "error"
+    assert "synergy:no_targets_a" in job["error"]
+
+
+# ======== 二期:downloads 目录归类聚合(ppi-results / synergy-results) ========
+
+
+def test_results_layout_migration(client, monkeypatch, tmp_path):
+    """启动迁移器:顶层 *_data 移入 ppi-results/、synergy_* 移入 synergy-results/;
+    GEOresult/未知目录保守不动;幂等(重跑不再变化)。
+    DOWNLOADS_DIR 顶替为 tmp_path:此前直接写真实数据区,夹具(GEOresult/nested 等)
+    测后不清理,向用户数据泄漏过残留目录。"""
+    from WY.core.files import migrate_results_layout
+
+    dl = str(tmp_path)
+    monkeypatch.setattr(config, "DOWNLOADS_DIR", dl)
+    os.makedirs(os.path.join(dl, "pairA_data"), exist_ok=True)
+    os.makedirs(os.path.join(dl, "synergy_old"), exist_ok=True)
+    os.makedirs(os.path.join(dl, "GEOresult", "nested"), exist_ok=True)
+    os.makedirs(os.path.join(dl, "mystery"), exist_ok=True)
+
+    migrate_results_layout()
+    assert os.path.isdir(os.path.join(dl, "ppi-results", "pairA_data"))
+    assert not os.path.exists(os.path.join(dl, "pairA_data"))
+    assert os.path.isdir(os.path.join(dl, "synergy-results", "synergy_old"))
+    assert os.path.isdir(os.path.join(dl, "GEOresult", "nested"))      # 专管目录不动
+    assert os.path.isdir(os.path.join(dl, "mystery"))                  # 未知目录保守不搬
+
+    marker = os.path.join(dl, "ppi-results", "pairA_data", "m.txt")
+    open(marker, "w").close()
+    migrate_results_layout()
+    assert os.path.isfile(marker)                                      # 幂等,不覆盖不丢内容
+
+
+def test_downloads_listing_walks_ppi_and_excludes_synergy(client):
+    """分析产物目录清单:走进 ppi-results/ 按 run 列出(带类别前缀);
+    synergy-results/GEOresult 整类排除(协同分析/ML 结果页专管,2026-11-18 聚合口径)。"""
+    from WY.core.files import list_download_dirs
+
+    dl = config.DOWNLOADS_DIR
+    os.makedirs(os.path.join(dl, "ppi-results", "pairB_data"), exist_ok=True)
+    os.makedirs(os.path.join(dl, "synergy-results", "synergy_run1"), exist_ok=True)
+    os.makedirs(os.path.join(dl, "GEOresult"), exist_ok=True)
+    names = set(list_download_dirs()["Directory"].tolist())
+    assert "ppi-results/pairB_data" in names
+    assert "GEOresult" not in names
+    assert not any(n.startswith("synergy-results") for n in names)
+
+
+def test_artifact_route_supports_nested_rel(client):
+    """/api/artifacts 的 rel 支持聚合层嵌套路径(ppi-results/<pair>/file)。"""
+    dl = config.DOWNLOADS_DIR
+    os.makedirs(os.path.join(dl, "ppi-results", "pairC_data"), exist_ok=True)
+    with open(os.path.join(dl, "ppi-results", "pairC_data", "report.csv"), "w") as f:
+        f.write("gene\nTP53\n")
+    r = client.get("/api/artifacts",
+                   params={"rel": "ppi-results/pairC_data/report.csv"})
+    assert r.status_code == 200
+    assert "TP53" in r.text
+
+
+def test_docking_sources_names_stay_bare(client):
+    """聚合后对接页来源清单:name 仍为裸目录名(来源名校验要求纯文件名)。"""
+    dl = config.DOWNLOADS_DIR
+    pair_dir = os.path.join(dl, "ppi-results", "aspirin_cancer_data")
+    os.makedirs(pair_dir, exist_ok=True)
+    with open(os.path.join(pair_dir, "report.html"), "w") as f:
+        f.write("<html></html>")
+    body = client.get("/api/docking/sources").json()
+    names = [d["name"] for d in body["ppi_dirs"]]
+    assert "aspirin_cancer_data" in names
+    assert not any("/" in n for n in names)
+
+
+# ======== 二期:协同分析结果管理 /api/synergy/results* ========
+
+
+def _seed_synergy_run(run: str) -> None:
+    import json as _json
+
+    d = os.path.join(config.DOWNLOADS_DIR, "synergy-results", run)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "result.json"), "w", encoding="utf-8") as f:
+        _json.dump({"schema": "synergy.v1.3",
+                    "synergy_bench_version": 1,
+                    "pair": {"drug_a": "Metformin", "drug_b": "Aspirin"},
+                    "disease": {"name": "type 2 diabetes", "n_targets": 10,
+                                "source": "t"},
+                    "inputs": {"coverage": {}, "n_overlap_ab": 1,
+                               "power_limited": False, "interactome": {}},
+                    "separation": {"s_ab": -0.1, "d_aa": 2.0, "d_bb": 2.0,
+                                   "d_ab": 1.9, "null": {"mean": 0.0, "sd": 0.1,
+                                                         "z": -1.0, "p_lower": 0.2,
+                                                         "n_perm": 50}},
+                    "proximity": {"z_a": None, "z_b": None, "z_ab": None},
+                    "geometry_label": "overlap", "label_basis": "s_ab < 0",
+                    "ranks": None,
+                    "reachability": {
+                        "drug_a": {"schema": "reachability.v1", "drug": "Metformin",
+                                   "substance_sid": "metformin", "tier": "reachable",
+                                   "r_primary": 3536.16, "unknown_reason": None,
+                                   "exposure": {"cmax_molar_M": 1.226e-5,
+                                                "cmax_interventions": "MET1000",
+                                                "n_cmax_obs": 10, "fub_value": 1.0,
+                                                "fub_imputed": True},
+                                   "n_targets": 172, "n_computed": 3,
+                                   "detail_file": "reachability_Metformin.csv"},
+                        "drug_b": {"schema": "reachability.v1", "drug": "Aspirin",
+                                   "substance_sid": "aspirin", "tier": "unknown",
+                                   "r_primary": None, "unknown_reason": "no_exposure",
+                                   "exposure": {"cmax_molar_M": None,
+                                                "cmax_interventions": "",
+                                                "n_cmax_obs": 0, "fub_value": 1.0,
+                                                "fub_imputed": True},
+                                   "n_targets": 141, "n_computed": 0,
+                                   "detail_file": None},
+                        "high_confidence": False, "sort_key": 0.97,
+                        "sort_key_note": None},
+                    "meta": {"computed_at": "2026-11-18T00:00:00+00:00",
+                             "engine": "synergy.py",
+                             "run": {"top_n": 30, "sort": "dual_source_max_norm",
+                                     "proximity_n_perm": 50}}}, f)
+
+
+def test_synergy_job_status_endpoint(client, monkeypatch):
+    """在途任务登记与状态查询:running→done 全程可查(页面重进恢复进度用)。"""
+    import time as _time
+
+    from WY.api import synergy as syn
+
+    def slow_pair(*a, **k):
+        _time.sleep(1.2)
+        return {"schema": "synergy.v1.3", "geometry_label": "overlap"}
+
+    monkeypatch.setattr(syn, "get_drug_targets_merged", lambda name: _synergy_df(6))
+    monkeypatch.setattr(syn, "get_disease_targets_merged", lambda name: _synergy_df(6))
+    monkeypatch.setattr(syn, "analyze_pair", slow_pair)
+    job_id = client.post("/api/synergy/analyze",
+                         json={"drug_a": "A", "drug_b": "B"}).json()["job_id"]
+    st = client.get("/api/synergy/job").json()
+    assert st["running"] is True and st["job_id"] == job_id
+    assert "stage" in st["progress"]          # 阶段码透传,前端映射文案
+    job = _wait_job(client, job_id)
+    assert job["status"] == "done"
+    assert client.get("/api/synergy/job").json()["running"] is False
+
+
+def test_synergy_results_lifecycle(client):
+    """结果管理四端点:清单摘要/详情/ZIP/删除,含越权名 400 与不存在 400。"""
+    run = "synergy_metformin_x_aspirin_20261118_120000"
+    _seed_synergy_run(run)
+    rows = client.get("/api/synergy/results").json()["runs"]
+    row = [r for r in rows if r["run"] == run][0]
+    assert row["ok"] and row["drug_a"] == "Metformin"
+    assert row["geometry_label"] == "overlap" and row["s_ab"] == pytest.approx(-0.1)
+    # v1.2 E6 行摘要:分档两列/高置信/排序键随行;未知档独立如实透传
+    assert row["r_tier_a"] == "reachable" and row["r_tier_b"] == "unknown"
+    assert row["r_high_conf"] is False
+    assert row["r_sort_key"] == pytest.approx(0.97)
+    assert row["r_sort_key_note"] is None
+
+    detail = client.get("/api/synergy/results/detail", params={"run": run}).json()
+    assert detail["schema"] == "synergy.v1.3"
+    # 详情读回存档里存的版本戳原值,不拿当前 config 顶替(旧档溯源靠它)
+    assert detail["synergy_bench_version"] == 1
+    assert client.get("/api/synergy/results/detail",
+                      params={"run": "../escape"}).status_code == 400
+    assert client.get("/api/synergy/results/detail",
+                      params={"run": "synergy_missing"}).status_code == 400
+
+    zr = client.post("/api/synergy/results/zip", json={"runs": [run]})
+    assert zr.status_code == 200 and zr.content[:2] == b"PK"
+    assert client.post("/api/synergy/results/zip",
+                       json={"runs": ["nope"]}).status_code == 400
+
+    d = client.post("/api/synergy/results/delete", json={"runs": [run]}).json()
+    assert d["deleted"] == [run]
+    assert not os.path.isdir(os.path.join(config.DOWNLOADS_DIR,
+                                          "synergy-results", run))
+
+
+# ======== A 方案:进度文案词典化(双语渲染兜底) ========
+# 这些键是后端 job 进度的人言出口(serve 跟随 UI_LANG):缺键会静默回退英文、
+# 占位符错配会让进度回调 KeyError 直接把任务打失败,故逐一双语渲染兜底。
+# 新增进度键请同步在 CASES 里登记样例参数;键本体在 WY/i18n/translations_{zh,en}.py。
+
+import WY.i18n as _i18n_mod
+from WY.i18n import TEXT_EN as _TEXT_EN, TEXT_ZH as _TEXT_ZH, t as _t
+
+_PROG_CASES = {
+    "dock.prog.rcsb_batch": {},
+    "dock.prog.receptor_download": {},
+    "dock.prog.receptor_pdbqt": {},
+    "dock.prog.vina_running": {"e": 16, "timeout": 480},
+    "dock.prog.parse_poses": {},
+    "itx.prog.download_links": {},
+    "itx.prog.download_info": {},
+    "itx.prog.mirror_skip": {},
+    "itx.prog.fallback": {},
+    "itx.prog.processing": {},
+    "itx.prog.writing": {},
+    "itx.prog.cached_suffix": {},
+    "ml.prog.stage": {"idx": 1, "total": 7, "name": "获取数据集"},
+    "ml.stage.fetch": {},
+    "ml.stage.group": {},
+    "ml.stage.preprocess": {},
+    "ml.stage.deg": {},
+    "ml.stage.ml": {},
+    "ml.stage.shortlist": {},
+    "ml.stage.save": {},
+    "ml.prog.dataset": {},
+    "ml.prog.group_overview": {},
+    "ml.prog.force_redownload": {"gse": "GSE123"},
+    "retrieve.prog.progress": {"done": 2, "total": 4},
+    "pk.prog.index": {"n": 10, "pages": 3},
+    "pk.prog.mapping": {"n": 5},
+    "pk.prog.mapping_short": {},
+    "pk.prog.skip_existing": {"done": 1, "total": 803, "sid": "PKDB000001"},
+    "pk.prog.retry_round": {"round_no": 1, "n": 3},
+    "pk.prog.batch_main": {},
+    "pk.prog.retry_batch": {"round_no": 1},
+    "pk.prog.done_summary": {"built": 2, "skipped": 100},
+    "pk.prog.done_failures": {"n": 1},
+    "pk.prog.done_missing": {"n": 1},
+    # 对接页错误/stale 文案(api/docking.py 的 HTTP detail 与任务 error 值)
+    "dock.err.name_not_basename": {},
+    "dock.err.name_escapes": {},
+    "dock.err.meta_no_genes": {"safe": "foo_data"},
+    "dock.err.lig_no_source": {},
+    "dock.err.lig_manual_cid": {},
+    "dock.err.pubchem_unavailable": {"exc": "timeout"},
+    "dock.err.pubchem_not_found": {"query": "aspirin"},
+    "dock.err.lig_fetch_failed": {"exc": "timeout"},
+    "dock.err.cid_no_3d": {"cid": "2244"},
+    "dock.stale.source_ligand": {},
+    "dock.err.lig_prep_failed": {"exc": "boom"},
+    "dock.err.no_smiles": {},
+    "dock.err.lig_generate_failed": {"exc": "boom"},
+    "dock.err.rcsb_search_failed": {"exc": "timeout"},
+    "dock.stale.gene_receptor": {"gene": "TP53"},
+    "dock.err.gene_not_confirmed": {"gene": "TP53"},
+    "dock.err.ext_unsupported": {"exts": ".pdb / .cif", "received": ".txt"},
+    "dock.err.upload_too_large": {"mb": 20},
+    "dock.err.empty_file": {},
+    "dock.misc.empty_tag": {},
+    "dock.misc.no_ext": {},
+}
+
+
+def test_progress_keys_bilingual_parity_and_render(monkeypatch):
+    """双语同键集 + 逐键渲染:缺键/占位符错配在测试期暴露,不到浏览器。"""
+    assert set(_TEXT_ZH) & set(_PROG_CASES) == set(_PROG_CASES), "进度键必须双语登记进词典"
+    assert set(_TEXT_ZH) == set(_TEXT_EN), "core 词典 zh/en 键集必须一致"
+    for lang in ("zh", "en"):
+        monkeypatch.setattr(_i18n_mod, "_lang_provider", lambda lang=lang: lang)
+        for key, kwargs in _PROG_CASES.items():
+            rendered = _t(key, **kwargs)
+            assert rendered != key, f"{lang} 缺键:{key}"
+            assert "{" not in rendered and "}" not in rendered, \
+                f"{lang} 占位符残留:{key} → {rendered}"
+
+
+# ======== 疾病模块多方法一致性(模块C,/api/modules/consensus)========
+
+def _fake_consensus_result():
+    """consensus_targets 的替身返回:小共识表,含 NaN 秩(非成员)以验证 NaN→null 序列化。"""
+    df = pd.DataFrame([
+        {"gene": "GENA", "rwr_rank": 1.0, "diamond_rank": 1.0, "neighbor_rank": float("nan"),
+         "n_methods": 2, "consensus_score": 1.0, "consistent": True, "is_seed": True},
+        {"gene": "GENB", "rwr_rank": 2.0, "diamond_rank": float("nan"), "neighbor_rank": 1.0,
+         "n_methods": 2, "consensus_score": 1.5, "consistent": True, "is_seed": False},
+        {"gene": "GENC", "rwr_rank": float("nan"), "diamond_rank": 2.0, "neighbor_rank": float("nan"),
+         "n_methods": 1, "consensus_score": 2.0, "consistent": False, "is_seed": False},
+    ])
+    return {"schema": "consensus.v1", "ok": True, "error": None,
+            "modules": {"rwr": ["GENA", "GENB"], "diamond": ["GENA", "GENC"],
+                        "neighbor": ["GENB"]},
+            "module_sizes": {"rwr": 2, "diamond": 2, "neighbor": 1},
+            "consensus": df,
+            "coverage": {"seeds_in_lcc": 2, "seeds_total": 2, "seeds_out_of_lcc": ["GENX"]},
+            "k": 2}
+
+
+def test_modules_consensus_names_mode_flow(client, monkeypatch):
+    """names 模式全链路:疾病侧 merged 缓存 → 种子大写归一 → 任务完成 → NaN 秩
+    序列化为 null → 产物 CSV 落运行目录(进 files_written)。"""
+    d = os.path.join(config.DOWNLOADS_DIR, "consensus_demo_data")
+    os.makedirs(d, exist_ok=True)
+    monkeypatch.setattr("WY.core.interactome.is_built", lambda: True)
+    monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
+    captured = {}
+
+    def _fake_consensus_targets(ctx, seeds, n=None, k=None, step_progress=None,
+                                k_add=None):
+        captured.update(seeds=list(seeds), n=n, k_add=k_add, k=k)
+        return _fake_consensus_result()
+
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets", _fake_consensus_targets)
+    monkeypatch.setattr("WY.core.targets.get_disease_targets_merged",
+                        lambda name: pd.DataFrame({"approvedSymbol": ["GENA", "GENB", "genx"]}))
+    r = client.post("/api/modules/consensus",
+                    json={"directory_rel": "consensus_demo_data", "prefix": "demo",
+                          "mode": "names", "drug": "x", "disease": "cancer",
+                          "k_add": 30, "k": 2, "n_perms": 0})
+    assert r.status_code == 200
+    job = _wait_job(client, r.json()["job_id"])
+    assert job["status"] == "done"
+    body = job["result"]
+    assert body["ok"] is True and body["schema"] == "consensus.v1"
+    assert captured["seeds"] == ["GENA", "GENB", "GENX"]  # 大写归一 + 去重 + 字母序
+    assert captured["k_add"] == 30 and captured["n"] is None and captured["k"] == 2
+    rows = body["rows"]
+    # 完整表(种子在前),不截断:界面长度由前端内部滚动框控制,不靠截断行数
+    assert [row["gene"] for row in rows] == ["GENA", "GENB", "GENC"]
+    # NaN 秩 → JSON null(Starlette allow_nan=False,NaN 直传会 500);秩取整
+    assert rows[0]["neighbor_rank"] is None and rows[0]["rwr_rank"] == 1
+    assert rows[0]["is_seed"] is True and rows[0]["consistent"] is True
+    assert rows[1]["diamond_rank"] is None and rows[1]["is_seed"] is False
+    assert rows[2]["rwr_rank"] is None and rows[2]["consistent"] is False
+    assert body["coverage"]["seeds_out_of_lcc"] == ["GENX"]
+    assert body["params"] == {"k_add": 30, "k": 2, "n_perms": None}
+    assert body["added_total"] == 2 and body["consistent_added"] == 1
+    # 一致子集含种子(填入分析输入后种子仍在输入里);退化态随 N 口径一并移除
+    assert body["consistent_genes"] == 2 and body["consistent_list"] == ["GENA", "GENB"]
+    assert "degenerate" not in body and "rows_total" not in body
+    assert body["files_written"] == ["demo_consensus_targets.csv", "demo_consensus_methods.csv"]
+    assert os.path.isfile(os.path.join(d, "demo_consensus_targets.csv"))
+    assert os.path.isfile(os.path.join(d, "demo_consensus_methods.csv"))
+
+
+def test_modules_consensus_genes_mode_reads_query_genes(client, monkeypatch):
+    """genes 模式种子以运行目录 {prefix}_query_genes.csv 为准(与本次分析同一份,
+    表单文本不可信),csv 缺失才兜底解析 genes_text——此处验证主路径。"""
+    d = os.path.join(config.DOWNLOADS_DIR, "consensus_genes_data")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "m_query_genes.csv"), "w", encoding="utf-8-sig") as f:
+        f.write("# cache key\ngene,source,rwr_score\nGENQ1,seed,1.0\nGENQ2,seed,0.5\n")
+    monkeypatch.setattr("WY.core.interactome.is_built", lambda: True)
+    monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
+    captured = {}
+
+    def _fake(ctx, seeds, n=None, k=None, step_progress=None, k_add=None):
+        captured.update(seeds=list(seeds))
+        return _fake_consensus_result()
+
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets", _fake)
+    r = client.post("/api/modules/consensus",
+                    json={"directory_rel": "consensus_genes_data", "prefix": "m",
+                          "mode": "genes", "genes_text": "SHOULD_NOT_BE_USED", "n_perms": 0})
+    job = _wait_job(client, r.json()["job_id"])
+    assert job["status"] == "done" and job["result"]["ok"] is True
+    assert captured["seeds"] == ["GENQ1", "GENQ2"]
+
+
+def test_modules_consensus_guards_and_failures(client, monkeypatch):
+    """请求形态错误走 400/404;数据侧失败走 {"ok": False, "reason": 枚举}(i18n
+    由前端映射),不抛 500。"""
+    assert client.post("/api/modules/consensus",
+                       json={"directory_rel": "x", "prefix": "p", "mode": "bad"}).status_code == 400
+    assert client.post("/api/modules/consensus",
+                       json={"directory_rel": "x", "prefix": "p", "mode": "genes",
+                             "n": 5}).status_code == 400      # 已废弃的 n:传了即 400
+    assert client.post("/api/modules/consensus",
+                       json={"directory_rel": "x", "prefix": "p", "mode": "genes",
+                             "k_add": 0}).status_code == 400
+    assert client.post("/api/modules/consensus",
+                       json={"directory_rel": "../outside", "prefix": "p",
+                             "mode": "genes"}).status_code == 404
+    d = os.path.join(config.DOWNLOADS_DIR, "consensus_fail_data")
+    os.makedirs(d, exist_ok=True)
+    monkeypatch.setattr("WY.core.interactome.is_built", lambda: False)
+    r = client.post("/api/modules/consensus",
+                    json={"directory_rel": "consensus_fail_data", "prefix": "p",
+                          "mode": "genes", "genes_text": "A,B"})
+    job = _wait_job(client, r.json()["job_id"])
+    assert job["status"] == "done"
+    assert job["result"] == {"ok": False, "reason": "interactome_not_built"}
+    monkeypatch.setattr("WY.core.interactome.is_built", lambda: True)
+    monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets",
+                        lambda *a, **k: {"ok": False, "error": "rwr_failed"})
+    r = client.post("/api/modules/consensus",
+                    json={"directory_rel": "consensus_fail_data", "prefix": "p",
+                          "mode": "genes", "genes_text": "A,B"})
+    job = _wait_job(client, r.json()["job_id"])
+    assert job["result"] == {"ok": False, "reason": "rwr_failed"}
+
+
+def test_modules_consensus_k_add_contract(client, monkeypatch):
+    """K 口径契约(2026-12-13,台账 B16):k_add 不传走默认 100(config 与方案定稿值
+    一致,经 _module_k);下限 1 可用;可新增基因不足走稳定枚举 k_add_unavailable。"""
+    d = os.path.join(config.DOWNLOADS_DIR, "consensus_k_data")
+    os.makedirs(d, exist_ok=True)
+    monkeypatch.setattr("WY.core.interactome.is_built", lambda: True)
+    monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
+    captured = {}
+
+    def _fake(ctx, seeds, n=None, k=None, step_progress=None, k_add=None):
+        captured.update(n=n, k_add=k_add)
+        return _fake_consensus_result()
+
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets", _fake)
+    body = {"directory_rel": "consensus_k_data", "prefix": "p", "mode": "genes",
+            "genes_text": "A,B"}
+    for bad in (-1, 301):
+        assert client.post("/api/modules/consensus",
+                           json={**body, "k_add": bad}).status_code == 400
+    job = _wait_job(client, client.post("/api/modules/consensus", json=body).json()["job_id"])
+    assert job["result"]["ok"] is True
+    assert captured == {"n": None, "k_add": 100}          # 只走 K 口径,不回落到 n
+    assert job["result"]["params"]["k_add"] == 100
+    job = _wait_job(client, client.post("/api/modules/consensus",
+                                         json={**body, "k_add": 1}).json()["job_id"])
+    assert job["result"]["params"]["k_add"] == 1
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets",
+                        lambda *a, **k: {"ok": False, "error": "k_add_unavailable"})
+    job = _wait_job(client, client.post("/api/modules/consensus", json=body).json()["job_id"])
+    assert job["result"] == {"ok": False, "reason": "k_add_unavailable"}
+
+
+def test_diamond_step_progress_counts_added_not_module_size():
+    """进度条按"已新增 / K"走:大靶点集疾病种子占了模块的九成以上,按模块大小
+    算会让第一步就跳到 90% 以上。"""
+    from WY.api.modules import _diamond_step_progress as step
+
+    assert step(1452, 1551, 100) == (pytest.approx(0.154), 1)      # 肝癌 1451 种子的第一步
+    assert step(1551, 1551, 100) == (pytest.approx(0.55), 100)     # 收尾恰到 0.55
+    assert step(3, 32, 30) == (pytest.approx(0.15 + 0.4 / 30), 1)  # 小种子集同一个式子
+    assert step(0, 32, 30) == (pytest.approx(0.15), 0)             # 两端钳位
+    assert step(999, 32, 30) == (pytest.approx(0.55), 30)
+
+
+def test_modules_consensus_returns_full_table_untruncated(client, monkeypatch):
+    """完整表不截断(2026-12-13 负责人定:界面长度由前端内部滚动框控制):肝癌量级
+    ——1451 个种子 + 177 个新增基因一行不少,种子在前。旧实现在 200 行处截断,
+    这类疾病拿到的全是种子行。"""
+    d = os.path.join(config.DOWNLOADS_DIR, "consensus_full_data")
+    os.makedirs(d, exist_ok=True)
+    monkeypatch.setattr("WY.core.interactome.is_built", lambda: True)
+    monkeypatch.setattr("WY.core.network_algorithms._lcc_context", lambda species: None)
+    n_seeds, n_added = 1451, 177
+    rows = [
+        {"gene": f"S{i:04d}", "rwr_rank": i + 1, "diamond_rank": i + 1,
+         "neighbor_rank": i + 1, "n_methods": 3, "consensus_score": float(i + 1),
+         "consistent": True, "is_seed": True}
+        for i in range(n_seeds)]
+    for j in range(n_added):
+        rank = n_seeds + j + 1
+        if j % 2:      # 单法:只被 RWR 捞到
+            rows.append({"gene": f"A{j:04d}", "rwr_rank": rank, "diamond_rank": None,
+                         "neighbor_rank": None, "n_methods": 1,
+                         "consensus_score": float(rank), "consistent": False,
+                         "is_seed": False})
+        else:          # 三法:共识分略高于秩,保证新增基因按 j 递增排在种子之后
+            rows.append({"gene": f"A{j:04d}", "rwr_rank": rank, "diamond_rank": rank + 1,
+                         "neighbor_rank": rank, "n_methods": 3,
+                         "consensus_score": float(rank) + 1 / 3, "consistent": True,
+                         "is_seed": False})
+    df = pd.DataFrame(rows).sort_values("consensus_score").reset_index(drop=True)
+    monkeypatch.setattr("WY.core.disease_modules.consensus_targets",
+                        lambda *a, **k: {"schema": "consensus.v1", "ok": True, "error": None,
+                                         "modules": {"rwr": [], "diamond": [], "neighbor": []},
+                                         "module_sizes": {"rwr": n_seeds + 100,
+                                                          "diamond": n_seeds + 100,
+                                                          "neighbor": n_seeds + 100},
+                                         "consensus": df,
+                                         "coverage": {"seeds_in_lcc": n_seeds,
+                                                      "seeds_total": n_seeds,
+                                                      "seeds_out_of_lcc": []},
+                                         "k": 2, "k_add": 100})
+    r = client.post("/api/modules/consensus",
+                    json={"directory_rel": "consensus_full_data", "prefix": "full",
+                          "mode": "genes", "genes_text": "A,B"})
+    body = _wait_job(client, r.json()["job_id"])["result"]
+    got = body["rows"]
+    assert len(got) == n_seeds + n_added                       # 一行不少
+    assert got[0]["gene"] == "S0000" and got[0]["is_seed"] is True
+    assert [x["gene"] for x in got[n_seeds:]] == [f"A{j:04d}" for j in range(n_added)]
+    assert got[n_seeds + 1]["diamond_rank"] is None            # 单法基因的空秩 → null
+    n_cons_added = sum(1 for j in range(n_added) if not j % 2)
+    assert body["added_total"] == n_added
+    assert body["consistent_added"] == n_cons_added
+    assert body["consistent_genes"] == n_seeds + n_cons_added
+
+
+
+
+def test_synergy_library_unions_ledger(client):
+    """选择器数据源两路并集(2026-11-28 ledger 方案):merged 缓存命中名 ∪
+    查询历史台账名。台账缓存被 purge 清空后历史仍在——下拉不缩水。"""
+    from WY.core import query_history as qh
+
+    qh.record("drug", "Sorafenib")
+    qh.record("disease", "cancer")
+    r = client.get("/api/synergy/library")
+    assert r.status_code == 200
+    body = r.json()
+    assert "Sorafenib" in body["drugs"] and "cancer" in body["diseases"]

@@ -23,7 +23,7 @@ from WY.core.network_algorithms import (
     run_proximity_cached,
     run_rwr_cached,
 )
-from conftest import _karate, _purge
+from conftest import _karate, _purge, _skip_unless_interactome_built
 
 
 # ---------- 参考实现(原 core.network_algorithms 中的纯本地实现,仅供交叉验证) ----------
@@ -274,8 +274,7 @@ def test_prox_real_and_cached():
     默认跳过(conftest 沙箱);设 NPAP_TEST_REAL_INTERACTOME=1 且本机已
     构建互作组时才真正运行。豁免沙箱后会把 selfcheck_prox 前缀的缓存
     文件写进真实邻近度缓存目录(下次运行前自清理)。"""
-    if not itx.is_built("Human"):
-        pytest.skip("Human 背景互作组未构建")
+    _skip_unless_interactome_built()
     drug = ["TP53", "EGFR", "AKT1", "MYC", "STAT3"]
     disease = ["BRCA1", "PTEN", "KRAS", "PIK3CA", "ERBB2"]
     res1 = run_proximity_cached(drug, disease, label="selfcheck_prox")
@@ -380,8 +379,7 @@ def test_rwr_real_and_cached():
     默认跳过(conftest 沙箱);设 NPAP_TEST_REAL_INTERACTOME=1 且本机已
     构建互作组时才真正运行。豁免沙箱后会把 selfcheck_rwr 前缀的缓存
     文件写进真实 RWR 缓存目录(运行开头自清理)。"""
-    if not itx.is_built("Human"):
-        pytest.skip("Human 背景互作组未构建")
+    _skip_unless_interactome_built()
     # 先删除旧测试缓存,保证第一次是全新计算
     _purge(os.path.join(config.RWR_CACHE_DIR, "rwr_selfcheck_rwr_*.json"))
 

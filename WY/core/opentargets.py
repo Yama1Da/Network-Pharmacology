@@ -13,7 +13,6 @@ from .text_utils import remember_name_mapping, safe_round
 OPENTARGETS_API_URL = "https://api.platform.opentargets.org/api/v4/graphql"
 
 # 进程内成功结果 memo:只记成功抓取的结果,网络失败不缓存(下次自动重试)。
-# 原实现用 @st.cache_data,失败返回的空表也被记忆化,直到重启前同一疾病永不重试。
 _success_memo: dict[tuple, pd.DataFrame] = {}
 _memo_lock = threading.Lock()
 
@@ -33,11 +32,12 @@ def opentargets_post(query: str, variables: dict, timeout: int = 30,
     return resp.json() if resp is not None else None
 
 
-def find_disease_id(disease_name: str,
-                    prefer_prefixes: tuple[str, ...] = ("MONDO", "UMLS")) -> str | None:
-    """按疾病英文名搜索,返回疾病编号(EFO/MONDO 等);找不到返回 None。
-    同名疾病常有多个词表编号(如 MONDO 与 EFO),命中多个时按 prefer_prefixes 优先返回(下游 DisGeNET 只认 MONDO/UMLS 等编号,不认 EFO)。
-    """
+def _find_disease_id_stated(disease_name: str,
+                            prefer_prefixes: tuple[str, ...] = ("MONDO", "UMLS")
+                            ) -> tuple[str | None, str]:
+    """按疾病英文名搜索编号的带状态变体:返回 (编号或 None, 状态)。
+    状态 "ok"(找到)/"failed"(搜索请求网络失败或查询报错)/"empty"(查无此病)。
+    请求失败与查无此病必须分开上报:否则下游会把断网误判成"查无疾病"而静默。"""
     search_query = """
     query SearchDisease($queryString: String!) {
         search(queryString: $queryString) {
@@ -52,12 +52,12 @@ def find_disease_id(disease_name: str,
     payload = opentargets_post(search_query, {"queryString": disease_name.strip()},
                                use_cache=True)
     if payload is None:
-        return None
+        return None, "failed"
 
     # 查询出错时，错误信息记录在 payload["errors"] 中，不会抛异常
     if "errors" in payload or "data" not in payload:
         logging.error("Open Targets search query failed: %s", payload.get("errors"))
-        return None
+        return None, "failed"
 
     disease_hits = [h for h in payload["data"]["search"]["hits"]
                     if h.get("entity") == "disease"]
@@ -65,8 +65,17 @@ def find_disease_id(disease_name: str,
         for hit in disease_hits:
             hit_id = hit.get("id") or ""
             if hit_id.startswith(prefix + "_"):
-                return hit_id
-    return disease_hits[0]["id"] if disease_hits else None
+                return hit_id, "ok"
+    return (disease_hits[0]["id"] if disease_hits else None), (
+        "ok" if disease_hits else "empty")
+
+
+def find_disease_id(disease_name: str,
+                    prefer_prefixes: tuple[str, ...] = ("MONDO", "UMLS")) -> str | None:
+    """按疾病英文名搜索,返回疾病编号(EFO/MONDO 等);找不到或请求失败返回 None。
+    同名疾病常有多个词表编号(如 MONDO 与 EFO),命中多个时按 prefer_prefixes 优先返回(下游 DisGeNET 只认 MONDO/UMLS 等编号,不认 EFO)。
+    需要区分"请求失败"与"查无此病"的调用方用 _find_disease_id_stated。"""
+    return _find_disease_id_stated(disease_name, prefer_prefixes)[0]
 
 
 def _get_disease_targets_impl(disease_name: str,
@@ -94,8 +103,11 @@ def _get_disease_targets_impl(disease_name: str,
         return cached, "ok"
 
     try:
-        disease_id = find_disease_id(disease_name)
+        disease_id, search_status = _find_disease_id_stated(disease_name)
         if disease_id is None:
+            if search_status == "failed":
+                # 搜索请求失败(网络/查询报错):计失败,不能误报成"查无此病"
+                return pd.DataFrame(), "failed"
             logging.warning("No disease found for '%s'", disease_name)
             return pd.DataFrame(), "empty"
 
@@ -216,7 +228,7 @@ def get_disease_targets(disease_name: str, need_rows: int | None = None) -> pd.D
 
 def invalidate_disease_targets_cache(disease_name: str) -> None:
     """失效指定疾病名的进程内 memo,供管理页强制更新前调用。
-    只清该名称的条目,不影响其他疾病(旧实现 .clear() 全量清空,会在批量更新时
+    只清该名称的条目,不影响其他疾病(全量清空会在批量更新时
     干扰其他会话/疾病正在使用的缓存)。
     """
     name = str(disease_name)
@@ -228,8 +240,7 @@ def invalidate_disease_targets_cache(disease_name: str) -> None:
 def fetch_disease_targets_refresh(name: str, cache_hours=None) -> tuple[pd.DataFrame, str]:
     """来源管理页"强制更新"的 OpenTargets 抓取器(refresh_cache_file 约定签名)。
     先失效该疾病名的进程内 memo:来源文件已被 refresh_cache_file 移到 .bak,
-    失效后本次必然重新联网抓取。旧实现 .clear() 清空全部疾病的缓存,又在
-    批量更新的线程池里并发调用,会把其他会话正在用的疾病缓存一起清掉。
+    失效后本次必然重新联网抓取。
     返回 (表, 状态):带状态变体,请求失败(failed)与查无疾病(empty)分开上报,
     不把网络故障误报成 0 靶点。"""
     invalidate_disease_targets_cache(name)

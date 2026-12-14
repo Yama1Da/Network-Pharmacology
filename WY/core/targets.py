@@ -7,9 +7,9 @@ import pandas as pd
 
 from .caching import open_named_csv_cache, save_csv_cache
 from .chembl import fetch_drug_targets_chembl
-from .disgenet import fetch_disease_targets_disgenet
-from .dgidb import fetch_drug_targets_dgidb
-from .opentargets import get_disease_targets
+from .disgenet import fetch_disease_targets_disgenet_stated
+from .dgidb import fetch_drug_targets_dgidb_stated
+from .opentargets import get_disease_targets_stated
 from .text_utils import remember_name_mapping, safe_name
 
 
@@ -135,6 +135,11 @@ _DRUG_MERGE = dict(
     score_a=("score_pchembl", "pchembl_value"),
     score_b=("score_dgidb", "interaction_score"),
     sources_desc=("ChEMBL", "DGIdb"),
+    # 明细放行:逐条带出过滤后 ChEMBL 记录的活性明细,供可达性 B1 聚合消费
+    # ——含 standard 三列(Ki/Kd 优先与浓度单位过滤靠它们);疾病侧
+    # 不携带
+    carry_a=("assay_type", "pchembl_value",
+             "standard_type", "standard_value", "standard_units"),
 )
 _DISEASE_MERGE = dict(
     kind="disease", src_a="source_ot", src_b="source_disgenet",
@@ -157,10 +162,15 @@ def _merge_source_pair(
     score_b: tuple[str, str],
     sources_desc: tuple[str, str],
     save: bool = True,
+    carry_a: tuple[str, ...] | None = None,
 ) -> pd.DataFrame:
     """两个数据源的靶点按基因符号取并集去重，并保留各源分数最大值。kind 为 "drug"/"disease"，用于日志;
     src_a/src_b 为来源标记列名；score_a/score_b 为 (输出列名, 源分数列名)；两源都没有数据时返回空表。
-    save=False 时不写缓存(某路数据源失败时,避免把残缺结果永久缓存)。"""
+    save=False 时不写缓存(某路数据源失败时,避免把残缺结果永久缓存)。
+    carry_a(药物侧专用):把 A 源逐条记录的明细列按基因分号串联带出
+    (输出列 chmbl_<列名>s),只收各列皆非空的记录,按记录值元组排序保证序列化
+    确定性;单行/基因的 merged 结构不变。A 源非空但缺明细列时直接拒绝——
+    明细列属格式契约,不兼容旧格式,防止生成"结构合法但 B1 断粮"的缓存。"""
     genes_a = set(df_a["approvedSymbol"].dropna().str.upper()) if not df_a.empty else set()
     genes_b = set(df_b["approvedSymbol"].dropna().str.upper()) if not df_b.empty else set()
     all_genes = sorted(genes_a | genes_b)
@@ -173,22 +183,72 @@ def _merge_source_pair(
     map_a = _max_score_map(df_a, raw_a)
     map_b = _max_score_map(df_b, raw_b)
 
+    # 明细放行:按基因聚合 (carry 列值元组) 列表
+    carry_records: dict[str, list[tuple]] = {}
+    if carry_a:
+        missing = [c for c in carry_a if c not in df_a.columns]
+        if missing and not df_a.empty:
+            raise RuntimeError(
+                f"{kind} merge 缺少明细列 {missing}({name});"
+                "按当前 TARGET_FILTER_VERSION 重建来源缓存后再合并"
+            )
+        if not missing:
+            sub = df_a.dropna(subset=["approvedSymbol"]).copy()
+            sub["approvedSymbol"] = sub["approvedSymbol"].str.upper()
+            if "pchembl_value" in carry_a:
+                sub["pchembl_value"] = pd.to_numeric(
+                    sub["pchembl_value"], errors="coerce")
+            if "standard_value" in carry_a:
+                sub["standard_value"] = pd.to_numeric(
+                    sub["standard_value"], errors="coerce")
+            # 收录条件:pchembl 与 standard_value 至少一个非空——只按 pchembl
+            # 判空会把 OCT1 类只有 IC50 无 pchembl 的机制数据挡在 merged 外;
+            # 缺值字段以空串占位保持位置对齐(_expand_merged_activity 侧还原为 None)
+            has_pot = pd.Series(False, index=sub.index)
+            if "pchembl_value" in carry_a:
+                has_pot = has_pot | sub["pchembl_value"].notna()
+            if "standard_value" in carry_a:
+                has_pot = has_pot | sub["standard_value"].notna()
+            sub = sub[has_pot]
+            for g, gg in sub.groupby("approvedSymbol", sort=True):
+                # 全字符串化后排序:混有占位空串时数值/字符串逐位比较会 TypeError,
+                # 字典序同为确定性排序(序列化确定性是本排序的唯一目的)
+                pairs = sorted(
+                    tuple("" if pd.isna(x) else str(x) for x in row)
+                    for row in gg[list(carry_a)].itertuples(index=False, name=None)
+                )
+                carry_records[g] = pairs
+
     records: list[dict] = []
     for g in all_genes:
         in_a = g in genes_a
         in_b = g in genes_b
-        records.append({
+        rec = {
             "approvedSymbol": g,
             src_a: int(in_a),
             src_b: int(in_b),
             "source_count": int(in_a) + int(in_b),
             col_a: map_a.get(g),
             col_b: map_b.get(g),
-        })
+        }
+        for i, c in enumerate(carry_a or ()):
+            pairs = carry_records.get(g, [])
+            # 位置对齐:第 i 个明细列取每条记录的第 i 个值,分号串联;
+            # 列名特例:standard_units 按机械规则会撞出 chmbl_standard_unitss
+            # (units 自带 s),特判为 chmbl_standard_units(展开侧两种拼写都收)
+            out_col = "chmbl_standard_units" if c == "standard_units" \
+                else f"chmbl_{c}s"
+            rec[out_col] = ";".join(str(p[i]) for p in pairs)
+        records.append(rec)
 
     merged = pd.DataFrame(records)
     if save:
         save_csv_cache(merged, cache_path, skip_empty=False)
+        # 查询历史台账:双源整合成功落盘即记一笔——台账里的名字
+        # 都是"双源整合命中过"的查询名,语义与 merged 一致;purge 清缓存不清台账
+        from .query_history import record
+
+        record(kind, name)
     elif not merged.empty:
         logging.warning(
             "Merged %s '%s' NOT cached because some sources failed", kind, name)
@@ -202,7 +262,8 @@ def _merge_source_pair(
 def get_drug_targets_merged(drug_name: str) -> pd.DataFrame:
     """整合 ChEMBL 与 DGIdb 两个数据库的药物靶点，按基因符号取并集去重;整合前先做降噪过滤(ChEMBL 黑名单+
     pChEMBL 阈值与 DGIdb 佐证、DGIdb 分数+PMID 双门槛,见 _prepare_drug_sources)。为每个基因标记来自哪些数据库
-    (source_chmbl / source_dgidb)并保留各库的活性/交互分数;两个库都没有数据时返回空表;结果存为本地 CSV,已有缓存则直接复用。"""
+    (source_chmbl / source_dgidb)并保留各库的活性/交互分数;两个库都没有数据时返回空表;结果存为本地 CSV,已有缓存则直接复用。
+    某路请求失败时按带状态变体识别(failed),结果照常返回但 merged 不落盘(避免残缺固化),下次调用自动重试失败源。"""
     from WY import config
 
     # merged 缓存文件名带降噪过滤规则版本号(config.MERGED_DRUG_PREFIX),规则或阈值变更后旧缓存自动失效
@@ -214,17 +275,22 @@ def get_drug_targets_merged(drug_name: str) -> pd.DataFrame:
     if cached is not None:
         return cached
 
-    chmbl_df, _ = fetch_drug_targets_chembl(drug_name)
-    dgidb_df = fetch_drug_targets_dgidb(drug_name)
+    chmbl_df, chmbl_path = fetch_drug_targets_chembl(drug_name)
+    dgidb_df, dgidb_status = fetch_drug_targets_dgidb_stated(drug_name)
+    # ChEMBL 中止契约:csv 路径为 None 即请求失败(查无此药返回 (空表, 路径),不算)
+    failed = (["chembl"] if chmbl_path is None else [])
+    if dgidb_status.startswith("failed"):
+        failed.append("dgidb")
     chmbl_df, dgidb_df = _prepare_drug_sources(drug_name, chmbl_df, dgidb_df)
     return _merge_source_pair(drug_name, chmbl_df, dgidb_df,
-                              cache_path=cache_path, **_DRUG_MERGE)
+                              cache_path=cache_path, save=not failed, **_DRUG_MERGE)
 
 
 def get_disease_targets_merged(disease_name: str) -> pd.DataFrame:
     """整合 Open Targets 与 DisGeNET 两个数据库的疾病靶点，按基因符号取并集去重;整合前先对 Open Targets 做
     降噪过滤(分数下限+只留蛋白编码;DisGeNET 本身按分数取第一页,不过滤,见 _prepare_disease_sources)。
-    为每个基因标记来自哪些数据库(source_ot / source_disgenet)并保留各库的关联分数;两个库都没有数据时返回空表;结果存为本地 CSV,已有缓存则直接复用。"""
+    为每个基因标记来自哪些数据库(source_ot / source_disgenet)并保留各库的关联分数;两个库都没有数据时返回空表;结果存为本地 CSV,已有缓存则直接复用。
+    某路请求失败时按带状态变体识别(failed),结果照常返回但 merged 不落盘(避免残缺固化),下次调用自动重试失败源。"""
     from WY import config
 
     cache_path, cached = open_named_csv_cache(
@@ -235,12 +301,37 @@ def get_disease_targets_merged(disease_name: str) -> pd.DataFrame:
     if cached is not None:
         return cached
 
-    ot_df = get_disease_targets(disease_name, need_rows=int(config.OT_TOP_N))
-    disgenet_df = fetch_disease_targets_disgenet(
+    ot_df, ot_status = get_disease_targets_stated(
+        disease_name, need_rows=int(config.OT_TOP_N))
+    disgenet_df, disgenet_status = fetch_disease_targets_disgenet_stated(
         disease_name, need_rows=int(config.DISGENET_PAGES) * int(config.DISGENET_PAGE_SIZE))
+    failed = [key for key, status in (("opentargets", ot_status),
+                                      ("disgenet", disgenet_status))
+              if status.startswith("failed")]
     ot_df, disgenet_df = _prepare_disease_sources(disease_name, ot_df, disgenet_df)
     return _merge_source_pair(disease_name, ot_df, disgenet_df,
-                              cache_path=cache_path, **_DISEASE_MERGE)
+                              cache_path=cache_path, save=not failed, **_DISEASE_MERGE)
+
+
+def list_known_targets(kind: str) -> list[str]:
+    """药物/疾病库已收录查询名(协同页选择器数据源):枚举 merged
+    缓存对应侧文件名,经名称映射还原原始查询名,无映射的旧文件退回 safe 名。
+    kind: "drug" | "disease"。只读本地,不联网;字母序去重。"""
+    from .text_utils import resolve_original_name
+    from WY import config
+
+    prefix = (config.MERGED_DRUG_PREFIX if kind == "drug"
+              else config.MERGED_DISEASE_PREFIX)
+    cache_dir = config.MERGED_CACHE_DIR
+    if not os.path.isdir(cache_dir):
+        return []
+    names: set[str] = set()
+    for f in os.listdir(cache_dir):
+        if not f.startswith(prefix) or not f.endswith(".csv"):
+            continue
+        stem = f[len(prefix):-len(".csv")]
+        names.add(resolve_original_name(stem) or stem)
+    return sorted(names)
 
 
 def intersect_target_symbols(drug_df: pd.DataFrame, disease_df: pd.DataFrame,
@@ -274,11 +365,23 @@ _SOURCE_DEADLINE_SECONDS = {
 }
 
 
+def _unpack_stated(result) -> tuple[pd.DataFrame, str]:
+    """数据源线程结果解包:(表, 状态) 原样返回;形状异常(含状态非字符串)时按
+    (空表, "failed") 兜底(异常/超期源的槽位为 None 或缺状态,失败已在编排层
+    另行计入 failed 列表;状态必须是 str,否则下游 startswith 会崩)。"""
+    if (isinstance(result, tuple) and len(result) == 2
+            and isinstance(result[0], pd.DataFrame)
+            and isinstance(result[1], str)):
+        return result
+    return pd.DataFrame(), "failed"
+
+
 def get_targets_concurrent(
     drug_name: str, disease_name: str, progress_cb=None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
-    """并发获取药物与疾病两侧靶点(四路数据源同时请求),供分析页一次拿全;语义与分别串行调用 get_drug_targets_merged + get_disease_targets_merged 一致:两侧 merged 缓存都命中时直接返回,否则只对缺失的一侧并发联网。progress_cb: 可选进度回调,每 0.5 秒或某路完成时被调用一次(始终在主线程,可安全更新 Streamlit 组件),签名 progress_cb(done: list[str], total: int),done 为已完成的数据源 key(chembl/dgidb/opentargets/disgenet)。
+    """并发获取药物与疾病两侧靶点(四路数据源同时请求),供分析页一次拿全;语义与分别串行调用 get_drug_targets_merged + get_disease_targets_merged 一致:两侧 merged 缓存都命中时直接返回,否则只对缺失的一侧并发联网。progress_cb: 可选进度回调,每 0.5 秒或某路完成时被调用一次(在调用本函数的线程内触发、不跨线程;API 侧该线程为任务工作线程,回调实现需自行保证线程安全),签名 progress_cb(done: list[str], total: int),done 为已完成的数据源 key(chembl/dgidb/opentargets/disgenet)。
     返回 (药物靶点表, 疾病靶点表, 失败数据源 key 列表);失败的数据源按空表参与展示,且该侧不写 merged 缓存——避免把残缺结果永久缓存;失败源下次分析自动重试,成功的源已缓存、秒回。
+    失败判定基于各源带状态变体的上报,四路全覆盖:ChEMBL 按中止契约(空表, None),DGIdb/OpenTargets/DisGeNET 按 "failed*" 状态(含 failed:no_api_key),另有线程抛异常与单路超期 deadline 两条兜底。
     并发写安全性:四路数据源的来源 CSV 文件名互不相同,各自单线程写自己的文件;merged 整合表只在主线程写一次;DisGeNET 限流记录文件内部有锁保护;共享 HTTP 缓存 sqlite 由 requests-cache 的线程本地连接保证安全。"""
     from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
     from concurrent.futures import wait as wait_futures
@@ -300,12 +403,12 @@ def get_targets_concurrent(
     futures: dict = {}
     if drug_df is None:
         futures["chembl"] = pool.submit(fetch_drug_targets_chembl, drug_name)
-        futures["dgidb"] = pool.submit(fetch_drug_targets_dgidb, drug_name)
+        futures["dgidb"] = pool.submit(fetch_drug_targets_dgidb_stated, drug_name)
     if disease_df is None:
         futures["opentargets"] = pool.submit(
-            get_disease_targets, disease_name, int(config.OT_TOP_N))
+            get_disease_targets_stated, disease_name, int(config.OT_TOP_N))
         futures["disgenet"] = pool.submit(
-            fetch_disease_targets_disgenet, disease_name,
+            fetch_disease_targets_disgenet_stated, disease_name,
             int(config.DISGENET_PAGES) * int(config.DISGENET_PAGE_SIZE))
 
     total = len(futures)
@@ -350,9 +453,9 @@ def get_targets_concurrent(
         # ChEMBL 请求中止时返回 (空表, None);查无此药返回 (空表, 路径)。前者算失败
         if "chembl" not in failed and not (isinstance(pair, tuple) and pair[1]):
             failed.append("chembl")
-        dgidb_df = results.get("dgidb")
-        if not isinstance(dgidb_df, pd.DataFrame):
-            dgidb_df = pd.DataFrame()
+        dgidb_df, dgidb_status = _unpack_stated(results.get("dgidb"))
+        if dgidb_status.startswith("failed") and "dgidb" not in failed:
+            failed.append("dgidb")
         chmbl_df, dgidb_df = _prepare_drug_sources(drug_name, chmbl_df, dgidb_df)
         drug_df = _merge_source_pair(
             drug_name, chmbl_df, dgidb_df,
@@ -361,14 +464,14 @@ def get_targets_concurrent(
         )
 
     if disease_df is None:
-        ot_df = results.get("opentargets")
-        disgenet_df = results.get("disgenet")
-        ot_df = ot_df if isinstance(ot_df, pd.DataFrame) else pd.DataFrame()
-        disgenet_df = disgenet_df if isinstance(disgenet_df, pd.DataFrame) else pd.DataFrame()
-        # 密钥未配置导致的空表是配置错误而非"查无关联":计入失败源,
+        ot_df, ot_status = _unpack_stated(results.get("opentargets"))
+        disgenet_df, disgenet_status = _unpack_stated(results.get("disgenet"))
+        # "failed*" 状态(含 DisGeNET 的 failed:no_api_key 密钥未配置)计入失败源,
         # 复用现有失败提示,且不让残缺 merged 表写缓存(save 条件已排除失败源),
-        # 配好密钥后下次分析会自动重试补拉
-        if disgenet_df.empty and not config.DisGeNET_API_KEY and "disgenet" not in failed:
+        # 失败源下次分析自动重试补拉
+        if ot_status.startswith("failed") and "opentargets" not in failed:
+            failed.append("opentargets")
+        if disgenet_status.startswith("failed") and "disgenet" not in failed:
             failed.append("disgenet")
         ot_df, disgenet_df = _prepare_disease_sources(disease_name, ot_df, disgenet_df)
         disease_df = _merge_source_pair(

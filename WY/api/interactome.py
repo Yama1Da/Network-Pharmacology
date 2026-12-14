@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from fastapi import HTTPException
 from WY import config
 from WY.core import jobs
+from WY.i18n import t
 from WY.core.interactome import (build_interactome, clean_old_version_caches,
                                  interactome_age_days, is_built, is_stale,
                                  require_meta)
@@ -14,8 +15,8 @@ from WY.core.interactome import (build_interactome, clean_old_version_caches,
 router = APIRouter()
 
 
-# 在途构建登记(2026-11 审计 M:build 端点此前无防重,双击/失败重试会让两个
-# job 并发下载同一批文件互写 .part/.tmp,浪费流量且必然有一边报错)。单进程
+# 在途构建登记(防重):双击/失败重试的并发提交会让两个
+# job 并发下载同一批文件互写 .part/.tmp,浪费流量且必然有一边报错。单进程
 # 单用户定位下用模块级登记足够;返回同一个 job_id 让第二次点击自然并入第一次,
 # 前端按既有 job_id 轮询即可(向后兼容,不认识新字段也不影响)。
 _build_job_lock = threading.Lock()
@@ -25,15 +26,24 @@ _build_job_id: str | None = None
 @router.get("/api/interactome")
 def interactome_status() -> dict:
     if not is_built("Human"):
-        return {"built": False, "version": config.STRING_VERSION}
-    meta = require_meta("Human")
-    age = interactome_age_days("Human")
-    return {"built": True,
-            "nodes": meta["n_nodes"], "edges": meta["n_edges"],
-            "version": meta["string_version"], "confidence": meta["confidence"],
-            "built_at": str(meta.get("built_at", ""))[:10],
-            "age": age if age is not None else None,
-            "stale": is_stale("Human")}
+        status: dict = {"built": False, "version": config.STRING_VERSION}
+    else:
+        meta = require_meta("Human")
+        age = interactome_age_days("Human")
+        status = {"built": True,
+                  "nodes": meta["n_nodes"], "edges": meta["n_edges"],
+                  "version": meta["string_version"], "confidence": meta["confidence"],
+                  "built_at": str(meta.get("built_at", ""))[:10],
+                  "age": age if age is not None else None,
+                  "stale": is_stale("Human")}
+    # 在途构建透出:重进页面自动接上进度条(与 pk-mirror 同语义)
+    with _build_job_lock:
+        job_id = _build_job_id
+    if job_id is not None:
+        job = jobs.get(job_id)
+        if job is not None and job["status"] == "running":
+            status.update(building=True, job_id=job_id, progress=job["progress"])
+    return status
 
 
 @router.post("/api/interactome/build")
@@ -42,20 +52,21 @@ def interactome_build() -> dict:
 
     def task(progress) -> dict:
         # interactome 的回调签名是 (stage, fraction, detail),适配成 job 进度的 (fraction, text);
-        # 直接透传会因参数个数不符每次抛 TypeError,前端全程看不到构建进度
-        stage_text = {
-            "download_links": "下载 STRING links",
-            "download_info": "下载 STRING info",
-            "mirror_skip": "跳过不可用镜像",
-            "fallback": "并发下载未完成,改用单流(约需 10 分钟以上)",
-            "processing": "解析交互组",
-            "writing": "写入缓存",
+        # 直接透传会因参数个数不符每次抛 TypeError,前端全程看不到构建进度。
+        # 文案走 core 词典:阶段键 → 词典键,未知阶段回退显示阶段键本身。
+        stage_text_key = {
+            "download_links": "itx.prog.download_links",
+            "download_info": "itx.prog.download_info",
+            "mirror_skip": "itx.prog.mirror_skip",
+            "fallback": "itx.prog.fallback",
+            "processing": "itx.prog.processing",
+            "writing": "itx.prog.writing",
         }
 
         def cb(stage, fraction=None, detail=""):
-            text = stage_text.get(stage, stage)
+            text = t(stage_text_key.get(stage, stage))
             if detail == "cached":
-                text = f"{text}(已有缓存)"
+                text = f"{text}{t('itx.prog.cached_suffix')}"
             elif detail:
                 text = f"{text} · {detail}"
             progress(fraction=fraction, text=text)
@@ -76,14 +87,6 @@ def interactome_build() -> dict:
         job_id = jobs.submit(task, "interactome build")
         _build_job_id = job_id
     return {"job_id": job_id}
-
-
-@router.get("/api/jobs/{job_id}")
-def job_status(job_id: str) -> dict:
-    job = jobs.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="no such job")
-    return job
 
 
 @router.get("/api/jobs/{job_id}")

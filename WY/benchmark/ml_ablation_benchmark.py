@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""消融 benchmark(ML 优化期 B1):九臂同台,回答"六算法融合是否真的有用"。
+"""消融 benchmark:九臂同台,回答"六算法融合是否真的有用"。
 
 同一折内协议(core.ml_screening.crossval_roc,经 select_fn/select_seed 钩子注入),
 只换"折内选基因"那一步,臂间共享同一折划分(配对比较)。九臂:
@@ -49,7 +49,7 @@ import pandas as pd
 
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn")
 
-# random 臂零分布抽签次数:经验 p 粒度 ~1/(N+1)≈0.005,与方案 §B1 定稿一致
+# random 臂零分布抽签次数:经验 p 粒度 ~1/(N+1)≈0.005
 _N_RANDOM_DRAWS = 200
 _RANDOM_SEED_OFFSET = 55021
 
@@ -101,7 +101,7 @@ def _build_matrices(args) -> tuple[pd.DataFrame, pd.Series, str]:
 
     labeled = list(labels[labels == 1].index) + list(labels[labels == 0].index)
     # 与 ml_pipeline 同款:重复基因列(符号级多探针/映射多对一)均值聚合,
-    # 否则 X 重复列会在 ML 阶段以难懂的库错误崩溃(2026-11 P0-C)
+    # 否则 X 重复列会在 ML 阶段以难懂的库错误崩溃
     X = matrix[labeled].T[genes]
     if X.columns.duplicated().any():
         X = X.T.groupby(level=0).mean().T
@@ -129,7 +129,7 @@ def _single(fn):
     """单算法臂:只跑该选择器的重要性,按秩取前 k(不跑全六再取一,省 6 倍成本)。
     rank 后必须 sort_values 再 head——rank 返回的 Series 仍按原列序排列,池的
     原序恰是 FDR 序,漏 sort 会把所有单算法臂静默降级成 deg_only 的克隆
-    (2026-11-14 实测踩坑:七臂 AUC 分毫不差即是此症的指纹)。"""
+    ——七臂 AUC 分毫不差即是此症的指纹。"""
     def _f(Xtr, ytr, sel_seed, k):
         imp, _ = fn(Xtr, ytr, sel_seed)
         return list(imp.rank(ascending=False, method="average")

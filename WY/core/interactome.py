@@ -231,7 +231,7 @@ def _download_gz_ranged(url: str, dest: str, progress_cb,
                 futures = {pool.submit(_download_segment, url, bounds[i][0],
                                        bounds[i][1], parts[i], done, lock): i
                            for i in pending}
-                # 进度回调只在本线程发(回调可能操作 Streamlit 组件,不能跨线程调用):
+                # 进度回调只在本线程发(回调可能操作调用方状态,不能跨线程调用):
                 # 工作线程只更新计数字节,这里每半秒聚合一次
                 while not all(f.done() for f in futures):
                     time.sleep(0.5)
@@ -403,7 +403,7 @@ def _links_to_edges(links_df: pd.DataFrame, id2sym: dict, confidence: int) -> pd
 
 def _write_edges_auto(df: pd.DataFrame, stem: str) -> str:
     """把边表保存到磁盘,返回实际文件路径。优先 parquet;失败时回退 CSV——
-    纯文本没有反序列化执行风险,不再像旧版那样回退 pickle(本地缓存一旦被篡改即任意代码执行)。
+    纯文本没有反序列化执行风险,不做 pickle 回退(本地缓存一旦被篡改即任意代码执行)。
     先写 .tmp 再原子替换:构建中途被 Stop/中断不会留下半截边表顶替旧缓存。"""
     try:
         path = stem + ".parquet"
@@ -424,7 +424,7 @@ def _read_edges_auto(path: str) -> pd.DataFrame:
     if path.endswith(".parquet"):
         return pd.read_parquet(path)
     if path.endswith(".pkl"):
-        # 仅兼容读取旧版产生的 .pkl 缓存;新构建不再写 pickle
+        # .pkl 是历史构建遗留的缓存格式,仅兼容读取;新构建一律写 parquet/CSV
         return pd.read_pickle(path)
     return pd.read_csv(path, encoding="utf-8-sig", comment="#")
 
@@ -613,17 +613,6 @@ def load_interactome(species: str = "Human") -> "nx.Graph":
     return _load_graph_cached(meta["files"]["edges"])
 
 
-@functools.lru_cache(maxsize=4)
-def _load_degrees_cached(degrees_filename: str) -> pd.DataFrame:
-    return pd.read_csv(os.path.join(_cache_dir(), degrees_filename))
-
-
-def load_degree_table(species: str = "Human") -> pd.DataFrame:
-    """加载各基因的连接数(度)表,供随机对照使用;自动复用缓存。"""
-    meta = require_meta(species)
-    return _load_degrees_cached(meta["files"]["degrees"])
-
-
 def interactome_age_days(species: str = "Human") -> int | None:
     """背景网络构建至今的天数;未构建返回 None。"""
     from WY import config
@@ -649,35 +638,13 @@ def is_stale(species: str = "Human", days: int | None = None) -> bool:
     return age is not None and age > days
 
 
-@functools.lru_cache(maxsize=4)
-def _known_genes(species: str) -> frozenset:
-    return frozenset(load_degree_table(species)["gene"])
-
-
-def get_network_coverage(genes: list[str], species: str = "Human") -> tuple[list[str], list[str]]:
-    """把基因列表分成"在背景网络中"和"不在"两组;基因名自动去空格并统一大写,结果去重且保持原顺序。"""
-    known = _known_genes(species)
-    seen: set[str] = set()
-    inside: list[str] = []
-    outside: list[str] = []
-    for raw in genes:
-        g = str(raw).strip().upper()
-        if not g or g in seen:
-            continue
-        seen.add(g)
-        (inside if g in known else outside).append(g)
-    return inside, outside
-
-
 def clear_runtime_caches() -> None:
     """清空内存中的加载缓存,重建背景网络后调用。"""
     _load_graph_cached.cache_clear()
-    _load_degrees_cached.cache_clear()
-    _known_genes.cache_clear()
     # 邻近度/RWR 的 LCC 上下文缓存也依赖背景网络:不清的话同进程重建后
     # 仍会用旧图算零分布。缓存仅 _lcc_context_cached 一层(按物种+置信度+版本
     # 键控),外层 _lcc_context 刻意不缓存——包了的话此处清不到,重建/切版本
-    # 后会静默用旧图计算(2026-11 P0-A)。(函数内导入,避免与
+    # 后会静默用旧图计算。(函数内导入,避免与
     # network_algorithms 循环依赖)
     from . import network_algorithms
 

@@ -101,8 +101,12 @@ def _resolve_disgenet_query(disease_name: str) -> str:
     return query
 
 
-def fetch_disease_targets_disgenet(disease_name: str, need_rows: int | None = None) -> pd.DataFrame:
-    """从 DisGeNET 获取疾病的关联基因（gene-disease association, GDA）;失败或无数据时返回空表,结果存为本地 CSV,已有缓存则直接复用。
+def fetch_disease_targets_disgenet_stated(disease_name: str, need_rows: int | None = None
+                                          ) -> tuple[pd.DataFrame, str]:
+    """从 DisGeNET 获取疾病的关联基因（gene-disease association, GDA）,带状态变体:
+    另返回 "ok"(有数据)/"empty"(抓取成功但查无关联)/"failed"(请求失败)/
+    "failed:no_api_key"(密钥未配置,配置错误而非 0 靶点),供分析流与管理页区分
+    网络故障与查无数据,避免把失败误报成 0 靶点。
     学术(Academic)账号只能访问 CURATED 来源(CLINVAR、UNIPROT、ORPHANET 等),每页固定 100 条;按 config.DISGENET_PAGES
     抓取前若干页(page_number 分页,响应里剩余条数不足一页时提前停止);遇到限流（429）时做有限次等待重试。
     need_rows 为本次分析至少需要的条数(参与调用方语义,原始缓存行数不足时自动重新抓取)。
@@ -120,15 +124,15 @@ def fetch_disease_targets_disgenet(disease_name: str, need_rows: int | None = No
     meta = load_json_file(meta_path, {}) or {}
     if cached is not None:
         if need_rows is None:
-            return cached
+            return cached, ("ok" if not cached.empty else "empty")
         if meta.get("complete") or int(meta.get("pages") or 0) >= int(config.DISGENET_PAGES):
-            return cached
+            return cached, ("ok" if not cached.empty else "empty")
         if len(cached) >= need_rows:
-            return cached
+            return cached, ("ok" if not cached.empty else "empty")
 
     if not config.DisGeNET_API_KEY:
         logging.error("DisGeNET_API_KEY is empty; check API.env")
-        return pd.DataFrame()
+        return pd.DataFrame(), "failed:no_api_key"
 
     headers = {"Authorization": config.DisGeNET_API_KEY, "accept": "application/json"}
     # 弯撇号(’)统一成直撇号,疾病名解析成 DisGeNET 认的带前缀编号
@@ -177,11 +181,13 @@ def fetch_disease_targets_disgenet(disease_name: str, need_rows: int | None = No
 
     try:
         all_rows: list = []
-        complete = False   # 是否确认翻到了结果末尾(疾病关联数不足页数上限)
+        complete = False   # 是否确认翻到了结果末尾(疾病关联总数不足页数上限)
         pages_done = 0
+        had_failure = False  # 任何一页请求失败(区别于抓取成功但查无关联)
         for page in range(max(int(config.DISGENET_PAGES), 1)):
             rows = _request_page(page)
             if rows is None:
+                had_failure = True
                 # 中途某页失败:保留已抓到的页提前收工,不清空重来(首页失败才按整体失败处理)
                 if all_rows:
                     logging.warning("DisGeNET page %d failed for '%s'; keeping %d rows "
@@ -194,8 +200,10 @@ def fetch_disease_targets_disgenet(disease_name: str, need_rows: int | None = No
                 complete = True
                 break
         if not all_rows:
+            if had_failure:
+                return pd.DataFrame(), "failed"
             logging.warning("DisGeNET returned no associations for '%s'", disease_name)
-            return pd.DataFrame()
+            return pd.DataFrame(), "empty"
 
         records: list[dict] = []
         for r in all_rows:
@@ -226,21 +234,23 @@ def fetch_disease_targets_disgenet(disease_name: str, need_rows: int | None = No
         save_json_file(meta_path, {"complete": complete, "pages": pages_done})
         logging.info("DisGeNET '%s': %d targets fetched (%d pages, complete=%s)",
                      disease_name, len(df), pages_done, complete)
-        return df
+        return df, "ok"
 
     except Exception:
         logging.exception("fetch_disease_targets_disgenet failed for '%s'", disease_name)
-        return pd.DataFrame()
+        return pd.DataFrame(), "failed"
+
+
+def fetch_disease_targets_disgenet(disease_name: str, need_rows: int | None = None) -> pd.DataFrame:
+    """从 DisGeNET 获取疾病的关联基因；失败或无数据时返回空表。
+    分析主流程旧入口(不带状态);新代码用 fetch_disease_targets_disgenet_stated
+    区分请求失败与查无数据。"""
+    return fetch_disease_targets_disgenet_stated(disease_name, need_rows)[0]
 
 
 def fetch_disease_targets_refresh(name: str, cache_hours=None) -> tuple[pd.DataFrame, str]:
     """来源管理页"强制更新"的 DisGeNET 抓取器(refresh_cache_file 约定签名)。
     密钥缺失是配置错误,不属于"0 靶点":状态带原因缀 failed:no_api_key,
     经 refresh_cache_file 透传到结果 Message,管理页据此显示"未配置密钥"的专用提示;
-    该源"查无关联"与"请求失败"都返回空表,无法区分,按 0 靶点(empty)处理。"""
-    from WY import config
-
-    if not config.DisGeNET_API_KEY:
-        return pd.DataFrame(), "failed:no_api_key"
-    df = fetch_disease_targets_disgenet(name)
-    return df, ("empty" if df.empty else "ok")
+    请求失败(failed)与查无关联(empty)由带状态变体分开上报,不把网络故障误报成 0 靶点。"""
+    return fetch_disease_targets_disgenet_stated(name)
