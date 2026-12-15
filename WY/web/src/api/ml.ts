@@ -179,6 +179,9 @@ export const mlApi = {
   mlJob: (): Promise<InFlightJob & { gse?: string; mode?: string }> =>
     fetch('/api/ml/job').then((r) => json(r)),
 
+  mlOverviewJob: (): Promise<InFlightJob & { gse?: string }> =>
+    fetch('/api/ml/overview-job').then((r) => json(r)),
+
   mlRun: (body: Record<string, unknown>): Promise<{ job_id: string }> =>
     post('/api/ml/run', body),
 
