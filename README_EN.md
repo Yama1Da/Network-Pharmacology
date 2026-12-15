@@ -152,6 +152,63 @@ source .venv/bin/activate   # Windows: .venv\Scripts\activate
 npap --help                 # see "Command-Line Batch Analysis (CLI)" below
 ```
 
+## Upgrading
+
+All personal data lives inside the program folder: `WY/Static/` (caches and
+analysis results) and `WY/API.env` (secrets). Upgrading therefore only replaces
+code and keeps the data — **do not delete the old folder before the new version
+has been confirmed to work**. Download the new release archive, stop the old
+server first (`stop_npap.bat` / `stop_npap.sh`), then pick one of the two ways
+below:
+
+### Option 1 (recommended): extract over the old folder in place
+
+Extract the new archive directly over the old directory (extraction only adds
+and overwrites files; it never deletes existing data), then run the launcher as
+usual. The launcher detects and repairs dependencies automatically; on first
+start, top-level result directories from the old version are moved into the
+`ppi-results/` and `synergy-results/` subdirectories automatically (same-name
+destinations are skipped, never overwritten), and everything else is kept
+as-is.
+
+A few caches are rebuilt on demand; existing results are unaffected:
+
+- Old integrated target caches (file names carrying an old `vN` filter version
+  number) stay where they are and are marked "Legacy" on the management page;
+  new analyses rebuild under the new version number. Clean them up manually on
+  the management page once you no longer need them.
+- Old GEO / ML screening results stay on disk and are marked "Stale"; nothing
+  is deleted.
+
+After upgrading, it is also recommended to click "Update" once on the
+management page for each of the four data sources (Open Targets / DisGeNET /
+DGIdb / ChEMBL) to force a full re-download, clearing out any data issues left
+behind by the old fetch logic (ChEMBL caches have changed format anyway and
+are re-downloaded automatically the next time the corresponding drug is
+queried).
+
+### Option 2: extract into a new folder
+
+A new folder is a brand-new empty environment; migrate the data manually once:
+
+1. Extract the new version into a new folder (do not run it yet);
+2. Copy the old folder's `WY/Static/` directory as a whole, plus `WY/API.env`,
+   to the same locations inside the new folder;
+3. Run `start_npap.bat` / `start_npap.sh`;
+4. Only after confirming the new version opens the old results, delete the
+   old folder.
+
+You can also use the "Data transfer" export / import on the Settings page
+instead of step 2, but it only carries analysis results, UI settings and query
+history — not raw caches or secrets — so for a complete migration prefer
+copying as above.
+
+**Do not bypass the launcher by installing manually with `pip install .` or
+another non-editable install**: that way caches, results and secrets are
+written into Python's site-packages, and upgrading or uninstalling deletes
+them along with the package. Always run the project from the release archive
+plus the launcher.
+
 ## Usage Workflow
 
 1. **Start an analysis on the home page**: enter a drug name and a disease name
@@ -248,6 +305,10 @@ For behavior changes see `WY/config.py`; for secrets see `WY/API.env`.
   `--out` > `CLI_RESULTS_DIR` (in `WY/API.env` or a system environment variable of the
   same name) > the `results` folder in the current directory; `--out` still overrides for
   a single run.
+- **Can't find your old analysis results after an upgrade?** All data lives in the
+  program folder under `WY/Static/`; see the "Upgrading" section above. When extracting
+  into a new folder, copy the old `WY/Static/` and `WY/API.env` over manually, and only
+  delete the old folder after confirming the new version opens the old results.
 
 ## Project Structure
 
