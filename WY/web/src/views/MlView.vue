@@ -103,6 +103,25 @@ async function loadOverview(): Promise<void> {
   })
 }
 
+/** 在途总览恢复(跨页离开任务照跑,重进找回进度与结果——同 run 恢复语义):
+ * 挂载时表单是全新默认态,页面 GSE 尚空先采纳任务的 GSE 作数据上下文,否则
+ * 结果回填会撞代际守卫;GSE 已被 run 恢复/用户先填且不同则不续接不回填——
+ * 该总览属于旧上下文,任务中心仍可见。后端在"完成未超回填窗口"时也吐
+ * job_id(done),resume 第一拍命中即回填 ② 区总览表,同当场跑完体验。 */
+async function resumeOverviewJob(): Promise<void> {
+  try {
+    const st = await api.mlOverviewJob()
+    const jg = (st.gse ?? '').trim().toUpperCase()
+    if (!st.job_id || (st.status !== 'running' && st.status !== 'done') || !jg) return
+    if (!gse.value.trim()) gse.value = jg
+    if (gse.value.trim().toUpperCase() !== jg) return
+    await overviewJob.resume(st.job_id, {
+      doneText: t('web.ml.overview_done_text'),
+      stale: () => gse.value.trim().toUpperCase() !== jg
+    })
+  } catch { /* 状态不可达:照常空表单 */ }
+}
+
 /* 排序 CSV 候选 */
 const rankedFiles = ref<{ label: string; base_disease: string; drug: string }[]>([])
 const rankedSel = ref<Set<string>>(new Set())
@@ -206,6 +225,7 @@ onMounted(() => {
   void loadRanked()
   void loadHistory()
   void resumeRunJob()
+  void resumeOverviewJob()
 })
 </script>
 

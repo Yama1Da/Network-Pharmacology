@@ -37,6 +37,13 @@ def _register_run_job(job_id: str, body: "MlRunBody") -> None:
         _run_job_ctx = {"gse": body.gse.strip().upper(), "mode": body.mode}
 
 
+# 最近一次总览的在途登记(同 run 三件套):总览可能触发数据集下载,分钟级;
+# 跨页离开任务照跑,重进页面经 /api/ml/overview-job 找回进度与结果。
+_overview_job_lock = threading.Lock()
+_overview_job_id: str | None = None
+_overview_job_ctx: dict = {}   # {"gse": ...}
+
+
 @router.get("/api/ml/diseases")
 def ml_diseases() -> dict:
     from WY.core.ppi import list_analyzed_diseases, list_analyzed_drugs
@@ -269,7 +276,22 @@ def ml_overview(body: MlOverviewBody) -> dict:
                 "counts_picker": {"fields": counts_picker}, "counts_match": counts_match,
                 "issues": list(ds.issues)}
 
-    return {"job_id": jobs.submit(task, f"ml overview {gse}")}
+    # 查在途 + 提交 + 登记必须同锁原子完成(同 interactome 防重):分两段的话
+    # 两个并发请求会都看到"无在途"而各自提交,防重形同虚设。同 GSE 在途直接吐
+    # 原 job_id——重复提交的新任务会在 GEO 下载锁上空转最长 31 分钟(geo 的
+    # stale_after 兜底),观感即任务卡死;不同 GSE 不拦(并行总览合法);
+    # 旧任务已终态则覆盖登记照常提交。
+    global _overview_job_id, _overview_job_ctx
+    with _overview_job_lock:
+        if _overview_job_id is not None:
+            job = jobs.get(_overview_job_id)
+            if job is not None and job["status"] == "running" \
+                    and _overview_job_ctx.get("gse") == gse:
+                return {"job_id": _overview_job_id, "already_running": True}
+        job_id = jobs.submit(task, f"ml overview {gse}")
+        _overview_job_id = job_id
+        _overview_job_ctx = {"gse": gse}
+    return {"job_id": job_id}
 
 
 class MlRankedBody(BaseModel):
@@ -386,6 +408,26 @@ def ml_job_status() -> dict:
     超窗不再吐 job_id,空表单,结果走结果管理页。"""
     with _run_job_lock:
         job_id, ctx = _run_job_id, dict(_run_job_ctx)
+    if job_id is None:
+        return {"running": False}
+    job = jobs.get(job_id)
+    if job is None:
+        return {"running": False, "job_id": job_id, "status": "unknown"}
+    if job["status"] != "running" \
+            and time.time() - (job.get("finished") or job["created"]) > jobs.RESULT_REPLAY_WINDOW_S:
+        return {"running": False}
+    return {"running": job["status"] == "running", "job_id": job_id,
+            "status": job["status"], "progress": job["progress"], **ctx}
+
+
+@router.get("/api/ml/overview-job")
+def ml_overview_job_status() -> dict:
+    """最近一次总览的在途状态(同 /api/ml/job 语义):running 照常吐 job_id 供
+    续接;已完成但在回填窗口内(jobs.RESULT_REPLAY_WINDOW_S)也吐——前端
+    resume 第一拍命中 done 即回填 ② 区总览表,同当场跑完的体验;超窗不再吐
+    job_id,数据集本体有永久缓存,重跑总览只需数秒。"""
+    with _overview_job_lock:
+        job_id, ctx = _overview_job_id, dict(_overview_job_ctx)
     if job_id is None:
         return {"running": False}
     job = jobs.get(job_id)
