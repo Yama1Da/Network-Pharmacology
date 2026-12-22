@@ -74,14 +74,23 @@ const { page, paged, nPages, goto } = usePager<CollectionItem>(() => filtered.va
 const job = useJob((result) => {
   const rows = (result.rows ?? []) as { File: string; Status: string; Message: string }[]
   const failed = rows.filter((r) => r.Status === 'FAILED')
+  const skipped = rows.filter((r) => r.Status === 'SKIPPED').length
   flash(failed.length
     ? t('web.sources.update_done_fail', { n: failed.length, names: failed.map((r) => r.File).join(', ') })
-    : t('web.sources.update_done_ok', { n: rows.length }))
+    : skipped
+      ? t('web.sources.update_done_mixed', { n: rows.length - skipped, m: skipped })
+      : t('web.sources.update_done_ok', { n: rows.length }))
   void load()
 })
 
 async function refreshFiles(kind: 'drug' | 'disease', filenames: string[] | null): Promise<void> {
   await job.run(api.refreshSources(kind, filenames), { doneText: t('web.sources.one_ok') })
+}
+
+/* 增量更新:只重抓过期的来源文件,未过期的由后端跳过(结果表标 SKIPPED) */
+async function refreshStale(kind: 'drug' | 'disease'): Promise<void> {
+  await job.run(api.refreshSources(kind, null, undefined, true),
+    { doneText: t('web.sources.one_ok') })
 }
 
 const lastUpdate = ref<{ file: string; status: string; message: string } | null>(null)
@@ -209,6 +218,9 @@ onBeforeUnmount(() => {
     <div class="bar" :class="{ dim: job.running.value }">
       <button class="bar-btn" :disabled="job.running.value" @click="refreshFiles(props.kind, null)">
         {{ t('web.sources.update_all') }}
+      </button>
+      <button class="bar-btn" :disabled="job.running.value" @click="refreshStale(props.kind)">
+        {{ t('web.sources.update_stale') }}
       </button>
       <button class="bar-btn" :disabled="job.running.value || !selected.size"
               @click="refreshFiles(props.kind, [...selected].filter((n) => !n.startsWith('merged_')))">
