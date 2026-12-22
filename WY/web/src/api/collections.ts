@@ -54,9 +54,10 @@ export const collectionsApi = {
   refreshSources: (
     kind: 'drug' | 'disease',
     filenames: string[] | null,
-    hours?: number
+    hours?: number,
+    onlyStale?: boolean
   ): Promise<{ job_id: string }> =>
-    post(`/api/sources/${kind}/refresh`, { filenames, hours }),
+    post(`/api/sources/${kind}/refresh`, { filenames, hours, only_stale: onlyStale }),
 
   /* 最近一次来源刷新的在途状态(跨页恢复:页面重进时 resume 续接进度条) */
   sourcesJobStatus: (kind: 'drug' | 'disease'): Promise<InFlightJob> =>

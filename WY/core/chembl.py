@@ -18,7 +18,8 @@ CHEMBL_API_URL = "https://www.ebi.ac.uk/chembl/api/data"
 # 作废旧缓存禁止改文件名(caching.py 明令),此头部键是唯一合规机制。
 # 当前 schema 含 standard_type/standard_value/standard_units 三列,去重键随之扩展;
 # 无这三列的旧缓存不迁移,命中校验失败自然重拉。
-_CACHE_SCHEMA_KEY = "chembl-drug-targets-v2"
+# 公共常量:drug_spec 经 schema_keys 声明,管理页增量更新凭它识别旧结构文件。
+CHEMBL_CACHE_SCHEMA_KEY = "chembl-drug-targets-v2"
 
 # 单页记录数:activity 记录小,官方上限 1000/页;target 记录带组件与同义词,体积大,25/批
 # (批次越大单次响应越慢,ChEMBL 服务端慢时容易读超时,实测 25/批更稳)
@@ -170,10 +171,10 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
     )
     if cached is not None:
         # schema 版本校验:缺标准值三列的旧缓存视为未命中,重拉覆盖
-        if read_cache_key(csv_path) == _CACHE_SCHEMA_KEY:
+        if read_cache_key(csv_path) == CHEMBL_CACHE_SCHEMA_KEY:
             return _sort_drug_df_by_pchembl(cached), csv_path
         logging.info("ChEMBL cache schema mismatch for '%s' (expect %s), refetching",
-                     drug_name, _CACHE_SCHEMA_KEY)
+                     drug_name, CHEMBL_CACHE_SCHEMA_KEY)
 
     try:
         chembl_id, search_status = _find_chembl_id_stated(drug_name)
@@ -254,9 +255,9 @@ def fetch_drug_targets_chembl(drug_name: str) -> tuple[pd.DataFrame, str | None]
         df = _sort_drug_df_by_pchembl(df)
 
         # 保存到本地缓存（空结果也落盘，避免反复查询同一查不到的药物）;
-        # 首行写 schema 版本键,供下次命中时校验(见 _CACHE_SCHEMA_KEY)
+        # 首行写 schema 版本键,供下次命中时校验(见 CHEMBL_CACHE_SCHEMA_KEY)
         save_csv_cache(df, csv_path, skip_empty=False,
-                       header_lines=[_CACHE_SCHEMA_KEY])
+                       header_lines=[CHEMBL_CACHE_SCHEMA_KEY])
 
         return df, csv_path
 

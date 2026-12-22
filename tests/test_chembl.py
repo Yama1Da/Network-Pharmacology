@@ -141,7 +141,7 @@ def test_v1_cache_without_header_is_refetched(monkeypatch, tmp_path):
 
     df, csv_path = chembl.fetch_drug_targets_chembl("metformin")
     assert list(df["approvedSymbol"]) == ["TP53"]   # 旧缓存被拒,重拉覆盖
-    assert read_cache_key(str(csv_path)) == chembl._CACHE_SCHEMA_KEY
+    assert read_cache_key(str(csv_path)) == chembl.CHEMBL_CACHE_SCHEMA_KEY
     df2, _ = chembl.fetch_drug_targets_chembl("metformin")
     assert list(df2["approvedSymbol"]) == ["TP53"]  # 二次调用命中新缓存
 

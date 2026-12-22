@@ -10,6 +10,9 @@
     fetch_source     {前缀: fn(name, cache_hours) -> (表, 是否成功)}:重新抓取一个来源文件
     fetch_merged     fn(name) -> 表:重建整合文件
     invalidate_merged fn(name):删除对应整合缓存
+    schema_keys      可选 {前缀: 缓存 schema 版本键}:增量更新(only_stale)凭它识别
+                     旧结构文件——mtime 未过期但键不匹配的文件仍判过期,强制重抓迁移;
+                     未声明的前缀(如 DGIdb)只按时间窗判定
 """
 
 import logging
@@ -20,6 +23,7 @@ from collections.abc import Callable
 import pandas as pd
 
 from WY.i18n import t
+from WY.core.caching import is_cache_fresh, read_cache_key
 from WY.core.enrichment import parse_enrichment_filename
 from WY.core.http_client import clear_http_cache
 from WY.core.sources import cache_file_hosts, file_path
@@ -237,10 +241,24 @@ def refresh_cache_file(filename: str, spec: dict, cache_hours: int | None = None
             "Message": f"fetch failed: {reason}" if reason else "fetch failed"}
 
 
+def _source_file_fresh(path: str, prefix: str, spec: dict,
+                       ttl_seconds: float | None) -> bool:
+    """增量更新判定:来源文件是否未过期,可安全跳过重抓。
+    两条都满足才算新鲜:① mtime 在时间窗内(窗口取本批 cache_hours,缺省沿用
+    全局 CACHE_TTL_SECONDS);② 缓存 schema 键与 spec.schema_keys 声明一致——
+    旧结构文件即使刚写过也判过期,强制走重抓迁移。失败更新经 .bak 恢复的旧文件
+    保留旧 mtime(rename 不改时间),自然落在本判定之外,下轮增量会自动重试。"""
+    if not is_cache_fresh(path, ttl_seconds):
+        return False
+    expected = (spec.get("schema_keys") or {}).get(prefix)
+    return expected is None or read_cache_key(path) == expected
+
+
 def update_all_cache_files(spec: dict, cache_hours: int | None = None, *,
                            on_progress: Callable[[float, str], None] | None = None,
                            max_workers: int = 4,
-                           filenames: list[str] | None = None):
+                           filenames: list[str] | None = None,
+                           only_stale: bool = False):
     """更新某类别全部来源文件并重建全部整合文件,返回结果表(File/Status/Message)。
 
     filenames 提供时只更新这些来源文件,并只重建它们对应的整合文件(管理页"更新选中"
@@ -254,6 +272,9 @@ def update_all_cache_files(spec: dict, cache_hours: int | None = None, *,
     on_progress 为可选进度回调 on_progress(frac, text):frac∈[0,1],text 为已翻译的
     进度文案,由界面层决定呈现方式(仅限界面线程传入);本模块不碰 UI。
     max_workers 为并发上限。
+    only_stale 为 True 时增量更新:未过期(_source_file_fresh)的来源文件直接跳过,
+    结果记 SKIPPED(不挪 .bak、不清响应缓存、不重建其 merged),其余照旧强制重抓;
+    更新机制本身的"强制"语义不变——真正重抓的文件仍然全程绕开各级缓存。
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -268,7 +289,11 @@ def update_all_cache_files(spec: dict, cache_hours: int | None = None, *,
 
     # 第一步:先并发更新所有来源文件(filenames 提供时只更新选中的)
     jobs: list[str] = []
+    skipped: list[str] = []
     names = set()
+    # 增量判定的时间窗取本批缓存 TTL(cache_hours 小时;缺省沿用全局 CACHE_TTL_SECONDS):
+    # "承诺数据最多旧 cache_hours" 与抓取层 TTL 同一语义,不引入新概念
+    stale_ttl_seconds = cache_hours * 3600 if cache_hours is not None else None
     # 全新安装、从未抓取过数据时缓存目录尚不存在:按无来源文件处理,直接跳到 merged 重建
     try:
         cache_entries = sorted(os.listdir(spec["cache_dir"]))
@@ -282,11 +307,16 @@ def update_all_cache_files(spec: dict, cache_hours: int | None = None, *,
         for prefix in spec["source_prefixes"]:
             if filename.startswith(prefix):
                 stem = filename[len(prefix):-len(".csv")]
-                names.add(resolve_original_name(stem) or stem)
-                jobs.append(filename)
+                if only_stale and _source_file_fresh(file_path(filename, spec), prefix,
+                                                     spec, stale_ttl_seconds):
+                    skipped.append(filename)   # 未过期:来源与 merged 都保持原样
+                else:
+                    names.add(resolve_original_name(stem) or stem)
+                    jobs.append(filename)
                 break
 
-    rows: list[dict] = []
+    results: dict[str, dict] = {f: {"Status": "SKIPPED", "Message": "cache fresh"}
+                                for f in skipped}
     if jobs:
         # 阶段 0 即报数:_tick 按文件完成数发,首个文件完成前的静默期里界面不再只有
         # 静态兜底文案,提交一拍内就有真实进度信息
@@ -305,7 +335,6 @@ def update_all_cache_files(spec: dict, cache_hours: int | None = None, *,
         def _run_one(filename: str) -> dict:
             return refresh_cache_file(filename, spec, cache_hours, clear_http=False)
 
-        results: dict[str, dict] = {}
         workers = max(1, min(max_workers, len(jobs)))
         # 串行与并发统一走线程池:workers=1 时任务按提交顺序完成,
         # 进度推进顺序与原串行循环一致;结果输出端本就按文件名排序
@@ -319,8 +348,8 @@ def update_all_cache_files(spec: dict, cache_hours: int | None = None, *,
                     results[filename] = {"Status": "FAILED", "Message": "update error"}
                 _tick(0.8 * done / len(jobs), "mgmt.prog.sources",
                       done=done, total=len(jobs), latest=_short(filename))
-        # 按文件名排序输出,与并发完成顺序无关
-        rows = [{"File": f, **results[f]} for f in sorted(results)]
+    # 按文件名排序输出,与并发完成顺序无关(跳过的文件一并入表,页面可见哪些未动)
+    rows = [{"File": f, **results[f]} for f in sorted(results)]
 
     # 第二步:再重建所有 merged 整合文件(name 已还原为原始名,文件名需再走 safe_name);
     # 选中清单里的整合文件也加入重建(按当前来源重建,不重抓来源)

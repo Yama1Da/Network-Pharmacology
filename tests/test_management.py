@@ -122,7 +122,7 @@ def test_env_discovery(monkeypatch, tmp_path):
 # ---------- 阶段三第 3 批扩充:管理编排与设置链路 ----------
 
 
-def _fake_spec(src_dir, merged_dir, fetch_results=None, merged_df=None):
+def _fake_spec(src_dir, merged_dir, fetch_results=None, merged_df=None, schema_keys=None):
     """管理页共用的 spec 字典假件:单来源前缀,抓取/整合行为可注入。"""
     calls = {"invalidated": [], "merged": []}
 
@@ -157,6 +157,8 @@ def _fake_spec(src_dir, merged_dir, fetch_results=None, merged_df=None):
         "fetch_merged": fake_merged,
         "invalidate_merged": fake_invalidate,
     }
+    if schema_keys is not None:
+        spec["schema_keys"] = schema_keys
     return spec, calls
 
 
@@ -281,6 +283,39 @@ def test_update_all_cache_files_serial(tmp_path):
     assert set(out["Status"]) == {"OK"}
     assert len(calls["merged"]) == 2
     assert ticks and abs(ticks[-1] - 1.0) < 1e-9  # 进度走到 100%
+
+
+def test_update_all_only_stale(tmp_path):
+    """增量更新(only_stale):时间窗内且 schema 键匹配的来源跳过(SKIPPED,不重抓、
+    merged 不重建);过期或键不匹配(旧结构)的照常强制重抓;强制路径不受影响。"""
+    import time
+    from WY.core.management import update_all_cache_files
+    src, merged = str(tmp_path / "src"), str(tmp_path / "merged")
+    os.makedirs(src)
+    key = "chembl-drug-targets-v2"
+    fresh = os.path.join(src, "ChEMBL_fresh.csv")   # mtime 新 + 键匹配 → 跳过
+    with open(fresh, "w", encoding="utf-8") as f:
+        f.write(f"# {key}\napprovedSymbol\nTP53\n")
+    stale = os.path.join(src, "ChEMBL_stale.csv")   # mtime 过期 → 重抓
+    with open(stale, "w", encoding="utf-8") as f:
+        f.write(f"# {key}\napprovedSymbol\nEGFR\n")
+    old_t = time.time() - 2 * 86400
+    os.utime(stale, (old_t, old_t))
+    legacy = os.path.join(src, "ChEMBL_legacy.csv")  # mtime 新但键是旧版 → 重抓迁移
+    with open(legacy, "w", encoding="utf-8") as f:
+        f.write("# legacy-key\napprovedSymbol\nBRAF\n")
+    spec, calls = _fake_spec(src, merged, schema_keys={"ChEMBL_": key})
+    out = update_all_cache_files(spec, cache_hours=12, only_stale=True, max_workers=1)
+    status = dict(zip(out["File"], out["Status"]))
+    assert status["ChEMBL_fresh.csv"] == "SKIPPED"
+    assert status["ChEMBL_stale.csv"] == "OK"
+    assert status["ChEMBL_legacy.csv"] == "OK"
+    # merged 只为重抓的文件重建,跳过的保持原样
+    assert sorted(calls["merged"]) == ["legacy", "stale"]
+    # 强制路径(only_stale=False)不受新鲜度影响:同一批全部重抓,无 SKIPPED
+    out2 = update_all_cache_files(spec, cache_hours=12, only_stale=False, max_workers=1)
+    assert "SKIPPED" not in set(out2["Status"])
+    assert len(out2) == 6  # 3 来源 + 3 merged,全部重抓
 
 
 def test_activate_string_version_updates_derived(tmp_path, monkeypatch):

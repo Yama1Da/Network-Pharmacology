@@ -5,7 +5,8 @@
 更新编排(单文件/批量/进度)在 core.management。
 """
 
-from WY.core.chembl import CHEMBL_API_URL, fetch_drug_targets_refresh
+from WY.core.chembl import (CHEMBL_API_URL, CHEMBL_CACHE_SCHEMA_KEY,
+                             fetch_drug_targets_refresh)
 from WY.core.dgidb import fetch_drug_targets_refresh as fetch_dgidb_refresh
 from WY.core.disgenet import fetch_disease_targets_refresh
 from WY.core.opentargets import (OPENTARGETS_API_URL,
@@ -35,6 +36,9 @@ def drug_spec() -> dict:
         # 强制刷新前需定向清空的 HTTP 响应缓存域名(按来源前缀;整合文件取全部)
         "cache_hosts": {"ChEMBL_": _hosts(CHEMBL_API_URL),
                         "DGIdb_": _hosts(config.DGIDB_GRAPHQL_URL)},
+        # 来源文件缓存 schema 键(按前缀;管理页增量更新凭它识别旧结构文件,
+        # 有声明才参与判定,DGIdb 等无键来源只看时间窗)
+        "schema_keys": {"ChEMBL_": CHEMBL_CACHE_SCHEMA_KEY},
         "fetch_source": {"ChEMBL_": fetch_drug_targets_refresh,
                          "DGIdb_": fetch_dgidb_refresh},
         "fetch_merged": get_drug_targets_merged,

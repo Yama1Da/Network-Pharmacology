@@ -11,6 +11,7 @@ import time
 from fastapi import APIRouter
 from fastapi import HTTPException
 from pydantic import BaseModel
+from WY import config
 from WY.core import jobs
 from WY.core.management import update_all_cache_files
 from WY.core.sources import disease_spec, drug_spec
@@ -25,6 +26,7 @@ _last_job_lock = threading.Lock()
 class RefreshBody(BaseModel):
     filenames: list[str] | None = None   # None=全部更新;列表=更新选中
     hours: int | None = None             # 缓存 TTL;缺省按页面惯例(drug 12/1,disease 默认)
+    only_stale: bool = False             # True=增量:未过期(时间窗+schema 键)的来源文件跳过不抓
 
 
 def _refresh_hours(kind: str, filenames: list[str] | None) -> int | None:
@@ -43,10 +45,13 @@ def sources_refresh(kind: str, body: RefreshBody) -> dict:
 
     def task(progress) -> dict:
         if filenames is None:
-            results = update_all_cache_files(spec, cache_hours=hours, on_progress=progress)
+            results = update_all_cache_files(spec, cache_hours=hours, on_progress=progress,
+                                             only_stale=body.only_stale,
+                                             max_workers=config.UPDATE_MAX_WORKERS)
         else:
             results = update_all_cache_files(spec, cache_hours=hours, filenames=filenames,
-                                             on_progress=progress)
+                                             on_progress=progress, only_stale=body.only_stale,
+                                             max_workers=config.UPDATE_MAX_WORKERS)
         return {"rows": results.to_dict(orient="records")}
 
     job_id = jobs.submit(task, f"{kind} sources refresh")
