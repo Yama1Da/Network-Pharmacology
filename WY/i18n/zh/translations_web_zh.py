@@ -368,6 +368,8 @@ TEXT_WEB_ZH = {
     "web.sources.update_selected": "更新选中",
     "web.sources.update_done_ok": "更新完成:{n} 个文件全部成功",
     "web.sources.update_done_fail": "更新完成,{n} 个文件失败:{names}",
+    "web.sources.update_done_mixed": "更新完成:重抓 {n} 个,跳过未过期 {m} 个",
+    "web.sources.update_stale": "更新过期的",
     "web.sources.one_ok": "更新成功",
     "web.sources.one_empty": "抓取成功但 0 靶点(检查查询物)",
     "web.sources.one_fail": "失败:{msg}",
