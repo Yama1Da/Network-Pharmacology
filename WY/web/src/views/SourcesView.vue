@@ -135,6 +135,31 @@ function deleteSelected(): void {
   })
 }
 
+/* 旧版整合表(过滤版本已过期)一键清理:名单取自当前清单的 legacy merged,
+ * 走通用删除端点;独立二次确认,与"删除选中"的确认臂互不联动。
+ * 删除后 retain() 会在 load() 里剔除已消失的名字,选中状态自愈。 */
+const legacyMerged = computed<string[]>(() =>
+  items.value.filter((it) => it.is_merged && it.merged_status === 'legacy').map((it) => it.name))
+const { armed: legacyArm, tap: legacyTap } = useConfirmArm()
+
+function deleteLegacyMerged(): void {
+  legacyTap(() => {
+    const names = legacyMerged.value
+    if (!names.length) return
+    void (async () => {
+      try {
+        const r = await api.remove(collectionKind.value, names)
+        await load()
+        flash(r.failed.length
+          ? t('web.common.deleted_partial', { n: r.deleted, names: r.failed.join(', ') })
+          : t('web.common.deleted', { n: r.deleted }))
+      } catch {
+        flash(t('web.common.delete_fail'))
+      }
+    })()
+  })
+}
+
 /* ---------------- 生命周期 ---------------- */
 
 async function load(): Promise<void> {
@@ -228,6 +253,11 @@ onBeforeUnmount(() => {
       </button>
       <button class="bar-btn" :disabled="job.running.value || !selected.size" @click="zipSelected">
         {{ t('web.common.download_selected') }}
+      </button>
+      <button class="bar-btn danger" :class="{ arm: legacyArm }"
+              :disabled="job.running.value || !legacyMerged.length" @click="deleteLegacyMerged">
+        {{ legacyArm ? t('web.common.confirm_delete', { n: legacyMerged.length })
+                     : t('web.sources.del_legacy', { n: legacyMerged.length }) }}
       </button>
       <button class="bar-btn danger" :class="{ arm: confirmArm }"
               :disabled="job.running.value || !selected.size" @click="deleteSelected">

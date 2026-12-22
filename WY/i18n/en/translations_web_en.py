@@ -370,6 +370,7 @@ TEXT_WEB_EN = {
     "web.sources.update_done_fail": "Update complete, {n} files failed: {names}",
     "web.sources.update_done_mixed": "Update complete: {n} refetched, {m} skipped (fresh)",
     "web.sources.update_stale": "Update stale",
+    "web.sources.del_legacy": "Delete legacy merged ({n})",
     "web.sources.one_ok": "Update succeeded",
     "web.sources.one_empty": "Fetched but 0 targets (check the query)",
     "web.sources.one_fail": "Failed: {msg}",

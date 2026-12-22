@@ -827,6 +827,7 @@
  "web.settings.unknown_version": "Current version {v} is not in the known list — pick one of the versions above to switch back.",
  "web.settings.version_label": "Version",
  "web.settings.vina_label": "Vina directory",
+ "web.sources.del_legacy": "Delete legacy merged ({n})",
  "web.sources.disease_kicker": "DISEASE TARGET SOURCES",
  "web.sources.disease_sub": "Open Targets + DisGeNET · the merged table is rebuilt automatically after updates",
  "web.sources.disease_title": "Disease Target Sources",
