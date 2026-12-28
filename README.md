@@ -1,85 +1,116 @@
-简体中文 | [EN](README_EN.md)
+EN | [简体中文](README_ZH.md)
 
-# 网络药理学分析平台（NPAP）
+# Network Pharmacology Analysis Platform (NPAP)
 
 [![CI](https://github.com/Yama1Da/Network-Pharmacology/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Yama1Da/Network-Pharmacology/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-%E2%89%A53.13%2C%20%3C3.14-blue)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23981877.svg)](https://doi.org/10.5281/zenodo.23981877)
 
-一站式网络药理学分析平台：输入药物与疾病名称，自动完成
-「靶点获取 → 靶点整合 → PPI 网络构建 → 富集分析 → 分子对接」完整流程，
-并可结合 GEO 表达谱与多算法机器学习共识，收缩值得湿实验验证的靶点清单。
-本项目主服务于网络药理学科研人员与本科生。
-网页端全流程可视化，CLI 支持批量出表，不包含出图片。
+A one-stop network pharmacology platform: enter a drug and disease name and it
+automatically runs the full pipeline of
+"target acquisition → target integration → PPI network construction → enrichment analysis → molecular docking",
+and can combine GEO expression profiles with multi-algorithm machine-learning consensus
+to narrow the target list worth wet-lab validation. The project mainly serves network
+pharmacology researchers and undergraduates. The web UI visualizes the whole workflow;
+the CLI supports batch tabulation, but does not produce figures.
 
-## 功能特性
+## Features
 
-- **疾病/药物靶点获取**：接入 DisGeNET、DGIdb、Open Targets、ChEMBL 四个数据源，
-  自动整合去重，并过滤非特异性结合蛋白（白蛋白、CYP 代谢酶等）降噪，过滤条件可调。
-- **PPI 网络**：基于 STRING 构建蛋白互作网络（默认 v12.0，设置中可切换数据版本），
-  拓扑分析给出 MCC 核心靶点，可选 Louvain 模块检测（附模块富集，默认关闭），
-  支持多种可视化风格。
-- **靶点优先级**：本地缓存 STRING 全网络作背景互作组，支撑邻近度 Z-score 与
-  RWR 全网络排序；「背景数据库」页一键构建，镜像/官方双源自动回退 + 分段并发下载。
-- **富集分析**：GO / KEGG 过表达分析，g:Profiler 失败自动切换 Enrichr；双源均带
-  熔断降级与自动恢复，都不可用时页面提示"约 X 分钟后自动重试"。另支持 GSEA
-  排序富集（prerank）：以药物 / 疾病两侧的打分排序基因检验通路整体偏移，
-  基因集取自 Enrichr 本地 GMT（MSigDB Hallmark / KEGG，首次联网下载后离线复用）。
-- **分子对接**：集成 AutoDock Vina，RDKit + Meeko 自动完成配体准备，
-  内置 3D 结果查看与聚焦口袋（虚化周边）展示；对接结果可收藏，在
-  「收藏的对接结果」页统一管理与整体打包下载。
-- **表达谱与 ML 共识筛选**：检索并下载 GEO 疾病表达数据集，自动完成差异表达
-  分析（DEG）后，用 LASSO / Elastic Net / Ridge / SVM-RFE / 随机森林+Boruta /
-  XGBoost 六算法交叉筛选，共识打分 + CV-ROC 评估，再与平台排序靶点取交集，
-  输出湿实验优先级清单（shortlist）。
-- **网络分离度协同预测**：输入两药与疾病，Menche 2015 网络分离度
-  s_AB 判定两药靶点模块"重叠（同区作用）/分离（互补作用）"，度匹配置换检验
-  给出显著性，重叠型/互补型各自分层 Top-K 排序；成对结果附带两药暴露可达性
-  分档与高置信标记。
-- **靶点浓度可达性**：镜像开放药代数据库 PK-DB，归一化后以
-  R = 游离 Cmax ÷ 靶点活性 三档分箱（可达 / 部分可达 / 不可达），
-  "暴露量未知"显式标注永不并入不可达；w(R) 分档权重修正靶点优先级排序，
-  输出"暴露约束前 vs 后"对比。
-- **疾病模块多算法一致性**：RWR / DIAMOnD / 近邻度扩张三方法并行
-  扩张，Borda 平均秩共识 + "被 ≥k 种方法捞入"一致性标记，各方法与共识
-  均附度匹配置换检验显著性；配套留一法回测基准。
-- **后台任务与任务中心**：分钟级长任务（数据源刷新、背景互作组构建等）
-  后台线程执行并可视化进度；悬浮任务中心实时
-  显示进行中 / 待查看数量，完成弹通知，结果保留 10 分钟，点「查看结果」
-  回到对应页面自动回填。
-- **查询历史台账**：双源整合成功过的药物 / 疾病查询名自动入账，分析页、
-  协同页、ML 筛选页输入框下拉复用；可随数据迁移导出导入，按名字合并。
-- **数据迁移**：设置页一键导出 zip（分析产物、对接收藏、GEO 筛选结果、
-  界面设置、查询历史），两段式导入——先解析校验再逐条决策覆盖 / 跳过 /
-  改名；密钥绝不进包。
-- **工程化**：请求级缓存、DisGeNET 本地限流（学术配额内）、富集双源熔断降级、
-  中英双语界面、每日滚动日志、靶点数据管理页面、主页页脚的本机缓存数据规模实数统计。
+- **Disease/drug target acquisition**: integrates four data sources — DisGeNET, DGIdb,
+  Open Targets, and ChEMBL — with automatic deduplication, and filters out
+  non-specific binding proteins (albumin, CYP metabolic enzymes, etc.) to reduce noise;
+  the filter conditions are user-adjustable.
+- **PPI network**: builds protein–protein interaction networks based on STRING
+  (v12.0 by default; the data version is switchable in Settings), with topology analysis
+  identifying MCC core targets, optional Louvain module detection (with module
+  enrichment, off by default), and multiple visualization styles.
+- **Target prioritization**: caches the full STRING network locally as a background
+  interactome, supporting proximity Z-score and network-wide RWR ranking; one-click build
+  on the Background Databases page, with mirror/official dual-source fallback and
+  segmented concurrent downloads.
+- **Enrichment analysis**: GO / KEGG over-representation analysis; automatically falls
+  back to Enrichr when g:Profiler fails. Both sources have circuit-breaker degradation
+  and automatic recovery, and when both are unavailable the page shows an
+  "automatic retry in about X minutes" notice. GSEA ranked enrichment (prerank) is also
+  supported: ranked, scored gene lists from the drug / disease sides test for an overall
+  pathway shift, with gene sets from local Enrichr GMT files (MSigDB Hallmark / KEGG;
+  downloaded once online, then reused offline).
+- **Molecular docking**: integrates AutoDock Vina, with RDKit + Meeko for automatic
+  ligand preparation, built-in 3D result viewing, and focused-pocket display
+  (surroundings dimmed); docking results can be starred and managed on the
+  "Starred Docking Results" page with whole-directory packaging for download.
+- **Expression profiles and ML consensus screening**: searches and downloads GEO disease
+  expression datasets, automatically performs differential expression analysis (DEG),
+  then cross-screens with six algorithms — LASSO / Elastic Net / Ridge / SVM-RFE /
+  Random Forest + Boruta / XGBoost — with consensus scoring + CV-ROC evaluation, and
+  intersects the result with the platform-ranked targets to output a wet-lab priority
+  shortlist.
+- **Network-separation synergy prediction**: takes two drugs plus a
+  disease; the Menche 2015 network separation score s_AB classifies the two
+  drug target modules as "overlapping (co-located) / separated (complementary)",
+  with degree-matched permutation significance, and stratified Top-K rankings
+  for each type. Pair results carry per-drug exposure-reachability tiers and a
+  high-confidence flag.
+- **Target concentration reachability**: mirrors the open
+  pharmacokinetics database PK-DB and computes R = free Cmax ÷ target activity
+  in three tiers (reachable / partially reachable / unreachable); "exposure
+  unknown" is always labeled explicitly and never merged into unreachable.
+  Tier weights w(R) adjust target priority rankings, with a
+  "before vs after exposure constraint" comparison.
+- **Disease module multi-algorithm consistency**: RWR / DIAMOnD /
+  neighbor expansion run in parallel, with Borda average-rank consensus and a
+  "captured by ≥k methods" consistency flag; permutation-test significance is
+  attached to every method and the consensus, backed by a leave-one-out
+  back-test benchmark.
+- **Background tasks and task center**: minute-scale long tasks (source refreshes,
+  background interactome builds, etc.) run in background threads with visualized
+  progress; a floating task center shows running / pending-review counts in real time,
+  pops a notification on completion, keeps results for 10 minutes, and "View result"
+  returns to the page and backfills automatically.
+- **Query history ledger**: drug / disease query names that once succeeded in dual-source
+  integration are recorded automatically and reused in the input dropdowns of the
+  analysis, synergy, and ML screening pages; exportable / importable via data transfer,
+  merged by name.
+- **Data transfer**: one-click zip export on the Settings page (analysis products,
+  docking stars, GEO screening results, UI settings, query history); two-phase import —
+  parse and validate first, then decide overwrite / skip / rename item by item; secrets
+  never go into the package.
+- **Engineering**: request-level caching, local DisGeNET rate limiting (within the
+  academic quota), enrichment dual-source circuit breaking, bilingual Chinese/English UI,
+  daily rolling logs, a target data management page, and real local-cache data-scale
+  statistics in the home-page footer.
 
-## 环境要求
+## Requirements
 
-Python 依赖无需手动安装：启动脚本（Windows 双击 `start_npap.bat`，Linux/macOS
-执行 `./start_npap.sh`）首次运行会自动创建虚拟环境并安装。最低要求：
+Python dependencies need no manual installation: the launcher scripts (double-click
+`start_npap.bat` on Windows, run `./start_npap.sh` on Linux/macOS) create the virtual
+environment and install them on first run. Minimum requirements:
 
-- Python 3.13（精确版本范围见顶部 Python 徽章）
-- [AutoDock Vina](https://github.com/ccsb-scripps/AutoDock-Vina/releases) 与
-  [Open Babel](https://openbabel.org/)：仅「分子对接」功能需要。装完在 PATH 即被
-  自动发现，也可在设置页或 `WY/API.env` 中指定 `VINA_DIR` / `OBABEL_DIR`
-- [DisGeNET](https://www.disgenet.org/) API Key：疾病–基因关联数据库，疾病靶点
-  来源之一，学术账号免费申请。在网页「设置」页填入即可，保存后自动写入
-  `WY/API.env`；不填也能用本项目，仅 DisGeNET 靶点表为空，其余数据源不受影响
-- [NCBI](https://www.ncbi.nlm.nih.gov/account/) API Key（可选）：GEO 检索走
-  E-utilities，无 key 限 3 次/秒，注册免费 key 后 10 次/秒。同样在「设置」页
-  填入即可；不填不影响功能，仅检索慢一档
+- Python 3.13 (exact version range in the Python badge above)
+- [AutoDock Vina](https://github.com/ccsb-scripps/AutoDock-Vina/releases) and
+  [Open Babel](https://openbabel.org/): only the "Molecular Docking" feature needs them.
+  They are discovered automatically once on PATH, or can be specified via
+  `VINA_DIR` / `OBABEL_DIR` on the web Settings page or in `WY/API.env`
+- A [DisGeNET](https://www.disgenet.org/) API key for DisGeNET, a disease–gene association
+  database and one of the disease target sources; academic accounts can apply for free.
+  Fill it in on the web Settings page and it is saved to `WY/API.env` automatically.
+  The project also works without it — only the DisGeNET target table stays empty, all
+  other data sources are unaffected
+- An [NCBI](https://www.ncbi.nlm.nih.gov/account/) API key (optional): GEO searches go
+  through E-utilities — 3 requests/s without a key, 10 requests/s with the free
+  registered key. Fill it in on the Settings page the same way; without it nothing
+  breaks, searches are just one notch slower
 
-## 快速开始
+## Quick Start
 
-第 1、2 步是必需的，完成后即可在网页跑通主流程；第 3、4 步按需。
+Steps 1 and 2 are required; once they are done the main workflow runs in the browser.
+Steps 3 and 4 are optional.
 
-### 1. 安装 Python 3.13
+### 1. Install Python 3.13
 
-Windows 从 [python.org](https://www.python.org/downloads/) 安装，勾选
-"Add python.exe to PATH"；macOS / Linux：
+On Windows, install from [python.org](https://www.python.org/downloads/) and tick
+"Add python.exe to PATH"; on macOS / Linux:
 
 ```bash
 brew install python@3.13                       # macOS
@@ -87,219 +118,268 @@ sudo apt install python3.13 python3.13-venv    # Debian/Ubuntu
 sudo dnf install python3.13                    # Fedora
 ```
 
-### 2. 一键启动
+### 2. One-click launch
 
-Windows 双击 `start_npap.bat`（停止双击 `stop_npap.bat`）；
-Linux/macOS 执行：
+On Windows, double-click `start_npap.bat` (to stop, double-click `stop_npap.bat`);
+on Linux/macOS run:
+
 ```bash
-./start_npap.sh    # 停止: ./stop_npap.sh
+./start_npap.sh    # stop: ./stop_npap.sh
 ```
 
-首次运行自动创建虚拟环境并安装依赖（需几分钟，默认走清华 PyPI 镜像，
-置空 `NPAP_PIP_INDEX` 环境变量可改用官方源），完成后自动打开浏览器
-`http://127.0.0.1:8000`，没有打开就手动访问。
+The first run creates the virtual environment and installs dependencies automatically
+(a few minutes; the Tsinghua PyPI mirror is used by default — clear the `NPAP_PIP_INDEX`
+environment variable to switch to the official source). When done it opens
+`http://127.0.0.1:8000` in your browser automatically; open that address manually if
+it does not.
 
-### 3. 安装分子对接工具（仅「分子对接」功能需要）
+### 3. Install the molecular docking tools (only the "Molecular Docking" feature needs them)
 
-Windows 按「环境要求」里的链接下载安装包；
-Linux/macOS：
+On Windows, download the installers from the links in "Requirements";
+on Linux/macOS:
 
 ```bash
 conda install -c conda-forge vina openbabel
 ```
 
-### 4. （可选）命令行批量分析
+### 4. (Optional) command-line batch analysis
 
-启动脚本已完成可编辑安装，激活虚拟环境后 `npap` 即全局可用：
+The launcher has already installed the project in editable mode, so once the virtual
+environment is activated, `npap` is available everywhere:
 
 ```bash
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
-npap --help                 # 详见下方「命令行批量分析（CLI）」一节
+npap --help                 # see "Command-Line Batch Analysis (CLI)" below
 ```
 
-## 升级
+## Upgrading
 
-所有个人数据都存放在程序文件夹内：`WY/Static/`（缓存与分析产物）和
-`WY/API.env`（密钥）。因此升级只需替换代码、保留数据——**在新版本确认
-一切正常之前，不要删除旧文件夹**。从 Release 下载新版压缩包，先停止旧
-服务（`stop_npap.bat` / `stop_npap.sh`），再按下面任一方式操作：
+All personal data lives inside the program folder: `WY/Static/` (caches and
+analysis results) and `WY/API.env` (secrets). Upgrading therefore only replaces
+code and keeps the data — **do not delete the old folder before the new version
+has been confirmed to work**. Download the new release archive, stop the old
+server first (`stop_npap.bat` / `stop_npap.sh`), then pick one of the two ways
+below:
 
-### 方式一（推荐）：原地覆盖解压
+### Option 1 (recommended): extract over the old folder in place
 
-把新版压缩包直接解压到旧版目录覆盖（解压只增改文件、不会删除已有数据），
-然后照常运行启动脚本。启动脚本会自动检测并补装依赖；首次启动会把旧版
-顶层的结果目录自动归入 `ppi-results/`、`synergy-results/` 子目录
-（同名跳过、绝不覆盖），其余数据原样保留。
+Extract the new archive directly over the old directory (extraction only adds
+and overwrites files; it never deletes existing data), then run the launcher as
+usual. The launcher detects and repairs dependencies automatically; on first
+start, top-level result directories from the old version are moved into the
+`ppi-results/` and `synergy-results/` subdirectories automatically (same-name
+destinations are skipped, never overwritten), and everything else is kept
+as-is.
 
-个别缓存请按需自动重建，不影响已有结果：
+A few caches are rebuilt on demand; existing results are unaffected:
 
-- 旧版靶点整合缓存（文件名含旧版 `vN` 过滤版本号）保留在原处，管理页
-  标记为「旧版」，新分析按新版本号重建；确认不再需要后在管理页手动清理；
-- 旧版 GEO / ML 筛选结果保留在磁盘并标记为「陈旧」，不删除。
+- Old integrated target caches (file names carrying an old `vN` filter version
+  number) stay where they are and are marked "Legacy" on the management page;
+  new analyses rebuild under the new version number. Clean them up manually on
+  the management page once you no longer need them.
+- Old GEO / ML screening results stay on disk and are marked "Stale"; nothing
+  is deleted.
 
-此外建议升级完成后，在管理页把四个数据源（Open Targets / DisGeNET /
-DGIdb / ChEMBL）的拉取缓存各点一次「更新」强制重拉一遍，排除旧版抓取
-逻辑遗留的数据问题。
+After upgrading, it is also recommended to click "Update" once on the
+management page for each of the four data sources (Open Targets / DisGeNET /
+DGIdb / ChEMBL) to force a full re-download, clearing out any data issues left
+behind by the old fetch logic (ChEMBL caches have changed format anyway and
+are re-downloaded automatically the next time the corresponding drug is
+queried).
 
-### 方式二：解压到新文件夹
+### Option 2: extract into a new folder
 
-新文件夹是全新空白环境，需手动迁移一次数据：
+A new folder is a brand-new empty environment; migrate the data manually once:
 
-1. 解压新版到新文件夹（先不要运行）；
-2. 把旧文件夹的 `WY/Static/` 整个目录和 `WY/API.env` 复制到新文件夹的
-   相同位置；
-3. 运行 `start_npap.bat` / `start_npap.sh`；
-4. 确认新版本能正常打开旧结果后，再删除旧文件夹。
+1. Extract the new version into a new folder (do not run it yet);
+2. Copy the old folder's `WY/Static/` directory as a whole, plus `WY/API.env`,
+   to the same locations inside the new folder;
+3. Run `start_npap.bat` / `start_npap.sh`;
+4. Only after confirming the new version opens the old results, delete the
+   old folder.
 
-也可以用设置页「数据迁移」导出 / 导入代替第 2 步，但它只含分析产物、
-界面设置与查询历史，不含原始缓存与密钥，追求完整迁移请用上面的复制方式。
+You can also use the "Data transfer" export / import on the Settings page
+instead of step 2, but it only carries analysis results, UI settings and query
+history — not raw caches or secrets — so for a complete migration prefer
+copying as above.
 
-**请勿绕过启动脚本、手动 `pip install .` 等非可编辑方式安装运行**：
-那样缓存、结果与密钥会写进 Python 的 site-packages，升级或卸载时会连同
-数据一起被删除。始终用 Release 压缩包 + 启动脚本运行即可。
+**Do not bypass the launcher by installing manually with `pip install .` or
+another non-editable install**: that way caches, results and secrets are
+written into Python's site-packages, and upgrading or uninstalling deletes
+them along with the package. Always run the project from the release archive
+plus the launcher.
 
-## 使用流程
+## Usage Workflow
 
-1. **首页发起分析**：输入药物名与疾病名（默认示例 metformin 与
-   Type 2 diabetes mellitus，暂仅支持英文疾病名），点击「开始分析」，
-   程序并发请求四个数据源；跑过的查询名自动入台账，之后在各页输入框
-   下拉直接复用。
-2. **查看靶点概览**：分析完成后展示药物/疾病/交集靶点数与韦恩图，
-   展开折叠面板可查看各数据源靶点明细表（按来源数与打分排序）。
-3. **靶点信息管理**：顶部「信息来源管理」菜单下的药物 / 疾病靶点信息管理页，
-   查看、增删或修正抓取到的靶点；「背景数据库」页可一键构建背景互作组
-   （邻近度 / RWR 分析的前置）。
-4. **数据网络药理学分析**：基于整合后的靶点构建 STRING 互作网络（可选多种
-   可视化风格与 Louvain 模块检测），执行 GO / KEGG 富集与 GSEA 排序富集，
-   并给出邻近度 / RWR 排序、暴露约束前后对比与疾病模块多方法一致性。
-5. **分子对接**：选择核心靶点进行 AutoDock Vina 对接，在线查看 3D 结合
-   构象与聚焦口袋效果。
-6. **表达谱与 ML 共识筛选**（可选）：检索并选定 GEO 数据集（或上传本地
-   表达矩阵），自动完成 DEG 与六算法共识筛选，下载 shortlist 作为湿实验
-   优先级参考。
-7. **日志与设置**：右上角切换中/英文界面并查看运行日志；左下角齿轮调整
-   分析参数（如靶点过滤阈值）与 STRING 数据版本——官方发新版后在设置里
-   改版本号并重建背景网络即可，无需更新程序；同一页面还有「数据迁移」
-   板块，一键导出 / 导入全部个人数据。
+1. **Start an analysis on the home page**: enter a drug name and a disease name
+   (the default example is metformin and Type 2 diabetes mellitus; only English disease
+   names are supported for now), then click "Analyze". The program queries the four
+   data sources concurrently; queried names enter the ledger automatically and can then
+   be reused directly from the input dropdowns on every page.
+2. **Review the target overview**: once the analysis finishes, the page shows the number
+   of drug / disease / shared targets along with a Venn diagram. Expand the collapsible
+   panels to view per-source target detail tables (sorted by source count and score).
+3. **Target information management**: on the Drug / Disease Target Information
+   Management pages under the "Source Information Management" menu, view, add, remove,
+   or correct the fetched targets; the "Background Databases" page builds the background
+   interactome in one click (a prerequisite for proximity / RWR analyses).
+4. **Data Network Pharmacology Analysis**: build a STRING interaction network from the
+   integrated targets (multiple visualization styles and optional Louvain module
+   detection), run GO / KEGG enrichment and GSEA ranked enrichment, and produce
+   proximity / RWR rankings, before-vs-after exposure constraint comparisons, and
+   disease module multi-method consensus.
+5. **Molecular docking**: select core targets for AutoDock Vina docking and inspect the
+   3D binding poses and focused-pocket view online.
+6. **Expression profiles and ML consensus screening** (optional): search and select a
+   GEO dataset (or upload a local expression matrix), automatically run DEG and
+   six-algorithm consensus screening, and download the shortlist as a wet-lab priority
+   reference.
+7. **Logs and settings**: switch between Chinese/English and view run logs at the
+   top-right; the gear button at the bottom-left adjusts analysis parameters (e.g.,
+   target filter thresholds) and the STRING data version — when STRING releases a new
+   version, just change the version number in Settings and rebuild the background
+   network, with no program update needed. The same page hosts the "Data transfer"
+   section for one-click export / import of all personal data.
 
-所有中间结果自动缓存（见 `WY/config.py`）：四个靶点数据库的拉取缓存统一
-60 天（上游发版周期约一季到两年半不等，不漏新版又把配额消耗压到最低），
-整合表、PPI、富集等分析缓存默认 7 天。需要立即刷新时在管理页点「更新」
-强制重新联网拉取。
+All intermediate results are cached automatically (see `WY/config.py`): target pulls from
+the four databases share a unified 60-day cache (upstream release cycles range from about
+a quarter to two and a half years, so 60 days never misses a new release while keeping
+quota consumption to a minimum), and integrated tables, PPI, enrichment and other analysis
+caches default to 7 days. For an immediate refresh, click "Update" on a management page
+to force a fresh download.
 
-## 命令行批量分析（CLI）
+## Command-Line Batch Analysis (CLI)
 
-`WY/cli.py` 是 core 之上的薄封装，与网页共享全部缓存与设置：网页跑过的
-分析 CLI 秒回，网页改过的阈值 CLI 自动沿用。CLI 面向批量出表，不绘图、
-不对接，论文用图走网页端。
+`WY/cli.py` is a thin wrapper over `core/` and shares all caches and settings with the
+web UI: analyses the web has already run return instantly in the CLI, and thresholds
+changed in the web UI apply to the CLI automatically. The CLI targets batch tabulation;
+it does not plot and does not dock — paper figures come from the web UI.
 
-快速感受：
+Quick taste:
 
 ```bash
 cd WY
-source .venv/bin/activate   # Windows: .venv\Scripts\activate（启动脚本已建好环境）
-python cli.py analyze --drug aspirin --disease "colorectal cancer"   # 单对全流程
-python cli.py batch --pairs pairs.csv --out results --resume         # 批量 + 断点续跑
-python cli.py modules --genes BRCA1,TP53,PTEN --out results          # 疾病模块三方法一致性
-python cli.py synergy --input pairs.csv --out results                # 协同预测批量
+source .venv/bin/activate   # Windows: .venv\Scripts\activate (the launcher created the env)
+python cli.py analyze --drug aspirin --disease "colorectal cancer"   # full pipeline, one pair
+python cli.py batch --pairs pairs.csv --out results --resume         # many pairs + resume
+python cli.py modules --genes BRCA1,TP53,PTEN --out results          # disease module three-method consensus
+python cli.py synergy --input pairs.csv --out results                # synergy batch
 ```
 
-**完整命令手册见独立文档：[documents/CLI_Manual_zh.md](documents/CLI_Manual_zh.md)**
+**Full command reference — see the dedicated manual:
+[documents/CLI_Manual_en.md](documents/CLI_Manual_en.md)**
 
-## 配置说明
+## Configuration
 
-| 文件           | 用途                                                                                      |
-|----------------|-------------------------------------------------------------------------------------------|
-| `WY/API.env`   | 密钥与本机路径（`DisGeNET_API_KEY`、`NCBI_API_KEY`、`VINA_DIR`、`OBABEL_DIR`、`CLI_RESULTS_DIR`），不入库 |
-| `WY/config.py` | 数据源地址、限流/重试、熔断冷却阶梯、缓存 TTL、靶点过滤阈值、STRING 版本与下载并发        |
+| File           | Purpose                                                                                                                                               |
+|----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `WY/API.env`   | Secrets and local machine paths (`DisGeNET_API_KEY`, `NCBI_API_KEY`, `VINA_DIR`, `OBABEL_DIR`, `CLI_RESULTS_DIR`); not committed to git                                  |
+| `WY/config.py` | Data source URLs, rate limits/retries, circuit-breaker cooldown ladders, cache TTL, target filter thresholds, STRING version and download concurrency |
 
-改行为看 `WY/config.py`，填密钥看 `WY/API.env`。
+For behavior changes see `WY/config.py`; for secrets see `WY/API.env`.
 
-## 常见问题
+## FAQ
 
-- **DisGeNET 返回 429？** 程序已在学术配额（50 次/分）内本地限流，触发时稍等即可；
-  配额为每天 25,000 次，正常单次分析仅消耗 1 次请求。本项目做了10%的余量配置，所以实际为45 次/分，每天20,000次。
-  其他等级配额请自行调整 `WY/config.py` 的 `DISGENET_RATE_LIMIT_PER_MINUTE` / `_PER_DAY` / `_PER_MONTH`。
-- **富集分析没结果？** g:Profiler 连续失败会自动熔断并改用 Enrichr；两源都不可用
-  时页面提示"约 X 分钟后自动重试"。冷却阶梯见 `GPROFILER_CIRCUIT_COOLDOWN_LADDER`
-  / `ENRICHR_CIRCUIT_COOLDOWN_LADDER`。
-- **改了过滤阈值后结果没变？** 需同步递增 `TARGET_FILTER_VERSION`，旧整合缓存
-  会自动失效重建。
-- **背景互作组下载慢？** 国内镜像通常只同步最新版本，其它版本自动回退官方站；
-  可调大 `WY/config.py` 的 `INTERACTOME_DOWNLOAD_CONCURRENCY`（默认 6）多段并行
-  提速（官方站按连接限速），或先用镜像已同步的版本。
-- **分子对接找不到 Vina / obabel？** 确认可执行文件已加入 PATH，或在 `WY/API.env`
-  中将 `VINA_DIR` / `OBABEL_DIR` 指向相应目录（也可填可执行文件全路径）。
-- **命令行结果没落在预期目录？** 落点优先级为 `--out` > `CLI_RESULTS_DIR`
-  （`WY/API.env` 或同名系统环境变量）> 当前目录的 `results`；`--out` 可单次覆盖。
-- **无法下载CancerMine的cancermine_collated.tsv文件？** 国内Zenodo网址的DNS遭污染，很容易无法访问，所以请
-   自己手动通过中转服务/代理/国内镜像/修改host文件来进行访问和下载cancermine_collated.tsv。
-- **升级后找不到旧的分析结果？** 数据都在程序文件夹的 `WY/Static/` 内，
-  升级方法见上方「升级」一节：解压到新文件夹时需手动复制旧 `WY/Static/`
-  与 `WY/API.env`，并确认新版能打开旧结果后再删除旧文件夹。
+- **DisGeNET returns 429?** The app already applies local rate limiting within the academic
+  quota (50 requests/min); if it still triggers, just wait a moment. The quota is
+  25,000 requests/day, and a normal single analysis consumes only 1 request. The project
+  keeps a 10% margin, so the effective limits are 45 requests/min and 20,000 requests/day.
+  If your account has a different tier's quota, adjust `DISGENET_RATE_LIMIT_PER_MINUTE`,
+  `_PER_DAY`, and `_PER_MONTH` in `WY/config.py` yourself.
+- **No enrichment results?** Repeated g:Profiler failures trip a circuit breaker and switch
+  to Enrichr; when both sources are down the page shows an "automatic retry in about
+  X minutes" notice. The cooldown ladders are configured in
+  `GPROFILER_CIRCUIT_COOLDOWN_LADDER` / `ENRICHR_CIRCUIT_COOLDOWN_LADDER`.
+- **Changed the filter thresholds but results look the same?** Increment
+  `TARGET_FILTER_VERSION` accordingly; old integrated caches then expire automatically
+  and are rebuilt.
+- **Background interactome downloads slowly?** The CN mirror usually carries only the
+  latest release; other versions automatically fall back to the official site. Raise
+  `INTERACTOME_DOWNLOAD_CONCURRENCY` (default 6) in `WY/config.py` for more parallel
+  segments (the official site throttles per connection), or use a version the mirror
+  already carries.
+- **Molecular docking can't find Vina / obabel?** Make sure the executable is on PATH, or
+  point `VINA_DIR` / `OBABEL_DIR` in `WY/API.env` to the corresponding directory (a full
+  path to the executable also works).
+- **CLI results not where you expected?** The output location priority is
+  `--out` > `CLI_RESULTS_DIR` (in `WY/API.env` or a system environment variable of the
+  same name) > the `results` folder in the current directory; `--out` still overrides for
+  a single run.
+- **Can't find your old analysis results after an upgrade?** All data lives in the
+  program folder under `WY/Static/`; see the "Upgrading" section above. When extracting
+  into a new folder, copy the old `WY/Static/` and `WY/API.env` over manually, and only
+  delete the old folder after confirming the new version opens the old results.
 
-## 项目结构
+## Project Structure
 
 ```
 WY/
-├── api/                    # FastAPI 入口：/api 端点按页拆分（__init__ 装配 + 各页路由模块）+ 托管 web/dist
-├── cli.py                  # CLI 入口：serve / targets / ppi / enrich / proximity / rwr / analyze /batch/ modules / synergy（手册见 documents/）
-├── config.py               # 全部可调参数（路径、限流/重试、缓存 TTL、过滤阈值、STRING 版本）
-├── env_discovery.py        # Vina / Open Babel 可执行文件探测
-├── API.env                 # 密钥与本机路径（不入库；设置页首次保存后自动生成）
-├── core/                   # 领域与编排层，不依赖任何 UI 框架
+├── api/                    # FastAPI entry: /api endpoints split per page (__init__ assembly + route modules) + hosts web/dist
+├── cli.py                  # CLI entry: serve / targets / ppi / enrich / proximity / rwr / analyze / batch / modules / synergy (manual in documents/)
+├── config.py               # All tunable parameters (paths, rate limits/retries, cache TTL, filter thresholds, STRING version)
+├── env_discovery.py        # Vina / Open Babel executable discovery
+├── API.env                 # Secrets and local paths (not committed; auto-created on first save in Settings)
+├── core/                   # Domain and orchestration layer, no UI framework dependencies
 │   ├── targets / sources / chembl / dgidb / disgenet / opentargets
-│   │                       #   四数据源抓取与靶点整合降噪、查询历史台账
+│   │                       #   four-source fetching, integrated noise reduction, query history ledger
 │   ├── ppi / enrichment / enrichment_gsea / disease_modules
-│   │                       #   STRING 网络、GO/KEGG 富集（双源熔断）、GSEA、疾病模块
-│   ├── interactome / network_algorithms    #   背景互作组、邻近度 / RWR
+│   │                       #   STRING network, GO/KEGG enrichment (dual-source circuit breaking), GSEA, disease modules
+│   ├── interactome / network_algorithms    #   background interactome, proximity / RWR
 │   ├── docking / docking_session / docking_3d / docking_interactions
-│   │                       #   AutoDock Vina 对接、3D 视图、相互作用分析
+│   │                       #   AutoDock Vina docking, 3D views, interaction analysis
 │   ├── geo / expression / ml_screening / ml_pipeline / ml_results
-│   │                       #   GEO 表达谱 + ML 共识筛选
+│   │                       #   GEO expression profiles + ML consensus screening
 │   ├── synergy / pk_mirror / reachability / reach_compare
-│   │                       #   分离度协同预测、PK-DB 镜像、暴露可达性及前后对比
+│   │                       #   separation-based synergy prediction, PK-DB mirror, exposure reachability and before/after comparison
 │   ├── management / jobs / analysis / files / transfer / query_history
-│   │                       #  数据管理编排、后台任务、结果文件、数据迁移
-│   └── http_client / caching / logging_setup / text_utils  # 基础设施
-├── web/                    # TS + Vue 3 前端源码（Vite 构建，产物 dist/ 由 api/ 托管）
-├── i18n/                   # 中英文案词典与取词 API
-├── tools/                  # 独立工具：build_interactome / geo_ml_screen / net_block /
+│   │                       #   data-management orchestration, background jobs, result files, data transfer
+│   └── http_client / caching / logging_setup / text_utils  # infrastructure
+├── web/                    # TS + Vue 3 frontend source (Vite build; dist/ hosted by api/)
+├── i18n/                   # Chinese/English dictionaries and lookup API
+├── tools/                  # Standalone tools: build_interactome / geo_ml_screen / net_block /
 │                           #   export_i18n_json / build_pancancer_module / dailymed_curate
-├── benchmark/              # 基准验证：LIT-PCBA / DrugComb / 疾病模块留一法 / 可达性标定 /
-│                           #   shortlist 疾病相关性 / ML 规模与消融 / 跨数据集稳健性 / 恢复性
-└── Static/                 # 运行时产生的缓存与分析结果
+├── benchmark/              # Benchmarks: LIT-PCBA / DrugComb / disease-module leave-one-out /
+│                           #   reachability calibration / shortlist disease relevance /
+│                           #   ML scale and ablation / cross-dataset robustness / recovery
+└── Static/                 # Runtime caches and analysis results
 ```
 
-依赖严格单向：`web(TS+Vue) / api.py → core/ → i18n、config`。`core/` 不依赖
-任何 UI 框架，可在无界面环境下导入、复用与测试；`cli.py` 只依赖 `core/` 与
-`config`，与网页共享缓存与设置。
+Dependencies are strictly one-way: `web(TS+Vue) / api/ → core/ → i18n, config`.
+`core/` does not depend on any UI framework and can be imported, reused, and tested
+headlessly; `cli.py` depends only on `core/` and `config`, sharing caches and settings
+with the web UI.
 
-## 开发与测试
+## Development & Tests
 
 ```bash
-pytest                            # 全套测试，纯本地，外部请求全部打桩
-pytest --cov --cov-report=html    # 覆盖率报告（生成 htmlcov/，浏览器打开逐行红绿图）
-pytest -p WY.tools.net_block      # 封网审计：拦截非回环连接，证明零外网依赖
+pytest                            # full test suite, purely local, all external requests stubbed
+pytest --cov --cov-report=html    # coverage report (writes htmlcov/; open it for a line-by-line view)
+pytest -p WY.tools.net_block      # network-blocking audit: blocks non-loopback connections, proving zero external dependency
 ```
 
-- 覆盖率口径见 `pyproject.toml`：统计 `WY` 包（不含 `tools/`、
-  `benchmark/`、`web/`、`Static/`），低于 75% 直接判失败，本地与 CI 同一口径。
-- ML 相关测试默认瘦身档，设 `NPAP_ML_TEST_FULL=1` 切全参。
-- CI（`.github/workflows/ci.yml`）：每次 push / PR 自动从零装依赖并跑全套测试；
-  每周一另跑一次全参定时档，兜住依赖升级带来的统计行为漂移。
-- 外部数据源（DGIdb / DisGeNET / ChEMBL / Open Targets / STRING / g:Profiler /
-  Enrichr / GEO）一律打桩，写盘由 `tests/conftest.py` 沙箱接管：不消耗 API
-  配额、不触碰真实 `Static/` 缓存。
-- 背景互作组构建：优先在「背景数据库」页点「一键构建」，或运行
-  `WY/tools/build_interactome.py`。
-- 基准验证脚本集中在 `WY/benchmark/`：分子对接（LIT-PCBA）、协同预测
-  （DrugComb）、疾病模块（留一法）、可达性标定等。
+- Coverage policy lives in `pyproject.toml`: measures the `WY` package (excluding `tools/`,
+  `benchmark/`, `web/`, `Static/`); **the suite fails below 75% coverage** (identical
+  policy locally and in CI).
+- ML-related tests run a slim configuration by default; set `NPAP_ML_TEST_FULL=1` for the
+  full parameter set.
+- CI (`.github/workflows/ci.yml`): every push / PR installs dependencies from scratch and
+  runs the full suite; a full-parameter scheduled run also executes every Monday to catch
+  statistical behavior drift from dependency upgrades.
+- External data sources (DGIdb / DisGeNET / ChEMBL / Open Targets / STRING / g:Profiler /
+  Enrichr / GEO) are all stubbed, and writes are sandboxed by `tests/conftest.py`: no API
+  quota is consumed and the real `Static/` caches are untouched.
+- Background interactome build: prefer the one-click build on the Background Databases
+  page, or run `WY/tools/build_interactome.py`.
+- Benchmark scripts live in `WY/benchmark/`: docking (LIT-PCBA), synergy prediction
+  (DrugComb), disease modules (leave-one-out), reachability calibration, and more.
 
-## 免责声明
+## Disclaimer
 
-本项目仅供科研用途，分析结果请以官方数据库与实验验证为准。
-使用数据时请遵循各数据源（STRING、DisGeNET、ChEMBL、DGIdb、Open Targets、GEO）
-的引用要求。第三方组件许可清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-若本项目有任何问题，请联系项目作者。
-`NPAP` 为本项目自用缩写，与任何第三方机构、项目或商标无关。
+This project is for research purposes only; analysis results should be verified against
+the official databases and experimental validation. When using the data, please follow
+the citation requirements of each data source (STRING, DisGeNET, ChEMBL, DGIdb,
+Open Targets, GEO). The third-party component license list is in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). If you have any questions about this
+project, please contact the project author.
+`NPAP` is this project's own abbreviation and is not affiliated with any third-party
+organisation, project or trademark.
